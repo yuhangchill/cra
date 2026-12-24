@@ -22,10 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-26: Cra draws the window's shadow and edge line itself. xcode-27 (macOS 27.0): macOS does.
-        os: [macos-26, xcode-27]
-        version: [1.0.3, 1.0.4]
-        dock: [shown, hidden]
+        # macos-15 and macos-26: Cra draws the window's shadow and edge line itself (the line since 1.0.2). xcode-27
+        # (macOS 27.0): macOS does. Those two ran in 51537355695.
+        os: [macos-15]
+        version: [1.0.1, 1.0.2, 1.0.3, 1.0.4]
+        dock: [shown]
     steps:
       - uses: actions/checkout@v7
 
