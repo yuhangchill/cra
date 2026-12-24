@@ -1,0 +1,63 @@
+name: Zoomed window edge probe
+
+# On this fork only: what the released Cra leaves at the screen's edges once its window is zoomed, on a virtual 4K Retina
+# display and on the runner's own 1x screen, next to a plain AppKit window. Not part of any pull request to Cra.
+on:
+  push:
+    branches: [probe/zoomed-window-edge]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zoom-edge-probe
+  cancel-in-progress: true
+
+jobs:
+  released:
+    name: Cra ${{ matrix.version }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-26: Cra draws the window's shadow and edge line itself. xcode-27 (macOS 27.0): macOS does.
+        os: [macos-26, xcode-27]
+        version: [1.0.3, 1.0.4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The released app
+        run: |
+          sw_vers
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/Cra.dmg" "https://github.com/crabrowser/cra/releases/download/v${{ matrix.version }}/Cra.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/Cra.dmg" > /dev/null
+          mkdir -p build && ditto "$RUNNER_TEMP/dmg/Cra.app" build/Cra.app
+          hdiutil detach "$RUNNER_TEMP/dmg" > /dev/null
+          codesign --verify --deep build/Cra.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Cra.app/Contents/Info.plist
+
+      # 1920x1080 points at 2x: 3840x2160 pixels.
+      - name: A 4K Retina display
+        run: scripts/virtual-display.sh 1920 1080
+
+      - name: Measure
+        run: |
+          set -o pipefail
+          probe/run.sh build/Cra.app "${{ matrix.version }}-${{ matrix.os }}" build/probe "Cra Test Display" main | tee build/probe.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Cra ${{ matrix.version }} on ${{ matrix.os }}"; echo '```'; cat build/probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-${{ matrix.version }}-${{ matrix.os }}
+          path: |
+            build/probe.txt
+            build/probe/*.png
+            build/probe/*.log
+          retention-days: 14
