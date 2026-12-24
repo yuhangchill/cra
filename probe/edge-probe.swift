@@ -2,12 +2,12 @@
 //
 //   edge-probe screen <name>                     the screen's frame, visibleFrame and scale
 //   edge-probe backdrop <name>                   a magenta window over the whole screen, behind every app's; stays up
-//   edge-probe control <name>                    a plain titled AppKit window, zoomed by AppKit; stays up
+//   edge-probe control <name> <Dark|Light>       a plain titled AppKit window, zoomed by AppKit; stays up
 //   edge-probe measure <name> <pid> <label> <png>
 //
 // `measure` prints the window's frame against the screen's visibleFrame, then, for each side, the first pixels inwards from
-// the edge of visibleFrame. Magenta there is a gap: nothing covers it. A pixel lighter than the window's body further in is
-// a line the window has at its edge.
+// the edge of visibleFrame, averaged along the middle half of the side (a theme's grain would drown a faint line in single
+// pixels). Magenta there is a gap: nothing covers it. Pixels lighter than the window 4 pt further in are a line at its edge.
 import AppKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -70,7 +70,8 @@ func measure(pid: pid_t, label: String, png: String) {
     let left = Int(((visible.minX - whole.minX) * scale).rounded()), right = Int(((visible.maxX - whole.minX) * scale).rounded()) - 1
     let top = Int(((visible.minY - whole.minY) * scale).rounded()), bottom = Int(((visible.maxY - whole.minY) * scale).rounded()) - 1
     func along(_ from: Int, _ to: Int, _ t: Double) -> Int { from + Int(Double(to - from) * t) }
-    // Off the corners, which are round, at three places a side.
+    // The middle half, off the corners, which are round.
+    let places = (0..<400).map { 0.25 + 0.5 * Double($0) / 399 }
     let sides: [(String, (Int, Double) -> [Int])] = [
         ("left", { d, t in pixel(left + d, along(top, bottom, t)) }),
         ("right", { d, t in pixel(right - d, along(top, bottom, t)) }),
@@ -78,15 +79,18 @@ func measure(pid: pid_t, label: String, png: String) {
         ("bottom", { d, t in pixel(along(left, right, t), bottom - d) }),
     ]
     for (side, at) in sides {
-        for t in [0.25, 0.5, 0.75] {
-            let row = (0..<8).map { at($0, t) }
-            // Within the margin round the page (10 pt) and clear of the line.
-            let body = at(Int((4 * scale).rounded()), t)
-            let gap = row.prefix { isMagenta($0) }.count
-            let line = row.dropFirst(gap).prefix { p in zip(p, body).reduce(0) { $0 + $1.0 - $1.1 } >= 9 }.count
-            print("[\(label)] \(side) at \(Int(t * 100)) %: uncovered \(gap) px, lighter line \(line) px, body \(body) edge "
-                + row.map { "\($0[0]),\($0[1]),\($0[2])" }.joined(separator: " "))
+        func mean(_ d: Int) -> [Double] {
+            let all = places.map { at(d, $0) }
+            return (0..<3).map { c in Double(all.reduce(0) { $0 + $1[c] }) / Double(all.count) }
         }
+        let body = mean(Int((4 * scale).rounded()))
+        let rows = (0..<6).map(mean)
+        let uncovered = (0..<6).prefix { d in places.contains { isMagenta(at(d, $0)) } }.count
+        let lifts = rows.map { row in zip(row, body).reduce(0) { $0 + $1.0 - $1.1 } / 3 }
+        let line = lifts.prefix { $0 >= 1.5 }.count
+        func list(_ v: [Double]) -> String { v.map { String(format: "%.0f", $0) }.joined(separator: ",") }
+        print("[\(label)] \(side): uncovered=\(uncovered)px line=\(line)px body=\(list(body)) edge=\(list(rows[0])) lift="
+            + lifts.map { String(format: "%.1f", $0) }.joined(separator: "/"))
     }
 }
 
@@ -109,7 +113,9 @@ case "control":
     let window = NSWindow(contentRect: NSRect(x: v.minX + 100, y: v.minY + 100, width: 900, height: 600),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
-    window.backgroundColor = NSColor(srgbRed: 40 / 255, green: 40 / 255, blue: 40 / 255, alpha: 1)
+    let dark = args.count > 2 && args[2] == "Dark", grey: CGFloat = dark ? 40 / 255 : 225 / 255
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.backgroundColor = NSColor(srgbRed: grey, green: grey, blue: grey, alpha: 1)
     window.setFrameOrigin(NSPoint(x: v.minX + 100, y: v.minY + 100))
     window.makeKeyAndOrderFront(nil)
     app.activate(ignoringOtherApps: true)
