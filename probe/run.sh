@@ -12,6 +12,7 @@ PROBE="$OUT/edge-probe"
 swiftc -O "$HERE/edge-probe.swift" -o "$PROBE" || exit 1
 printf '<!doctype html><title>edge</title><style>html{background:#00c800}</style>' > "$OUT/page.html"
 WORK="$(mktemp -d /tmp/cra-edge.XXXXXX)"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 PIDS=()
 stop() { for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; PIDS=(); }
 trap 'stop; rm -rf "$WORK"' EXIT
@@ -31,13 +32,14 @@ cra() { # <screen> <case> <settings.json>
   sed "s/\"appearance\": \"dark\"/\"appearance\": \"$(tr '[:upper:]' '[:lower:]' <<< "$appearance")\"/g" "$HERE/sidebar.json" > "$data/sidebar.json"
   log="$data/cra.log"
   CRA_DATA_DIR="$data" CRA_COMMAND_FILE="$cmd" CRA_TEST_BACKGROUND=0 CRA_TEST_SCREEN="$screen" CRA_TEST_REDUCE=off \
-    "$EXE" -ApplePersistenceIgnoreState YES > "$OUT/$name.stdout.log" 2>&1 &
+    "$EXE" --disable-software-updater -ApplePersistenceIgnoreState YES > "$OUT/$name.stdout.log" 2>&1 &
   pid=$!; PIDS+=("$pid")
   for _ in $(seq 300); do [ -e "$cmd" ] && break; sleep 0.2; done
   [ -e "$cmd" ] || { echo "PROBE FAILED: $name did not start"; tail -20 "$OUT/$name.stdout.log"; FAILED=1; return; }
   echo "cra://open?url=file://$OUT/page.html" >> "$cmd"
   sleep 3
-  echo "cra://debug?activate=1" >> "$cmd"
+  # The window's line follows macOS's Dark, not the space's; a default written under a running session doesn't reach it.
+  { echo "cra://debug?systemAppearance=$(tr '[:upper:]' '[:lower:]' <<< "$appearance")"; echo "cra://debug?activate=1"; } >> "$cmd"
   sleep 1
   # The strip above the card, or edge to edge the top of the page (8 pt down), as the pointer finds them.
   if [ "${2##*-}" = edge ]; then
@@ -49,20 +51,26 @@ cra() { # <screen> <case> <settings.json>
     echo "cra://debug?stripDoubleClick=$name" >> "$cmd"
     until_line "$log" "strip double click $name:" 15
   fi
+  { echo "cra://debug?shadowMacOS=0"; echo "cra://debug?activate=1"; } >> "$cmd"
+  sleep 1.5
   { echo "cra://debug?windowRim=$name"; echo "cra://debug?drawnShadow=$name"; } >> "$cmd"
   until_line "$log" "drawn shadow $name:" 10
   grep -hE "(strip double click|window double click|window rim|drawn shadow) $name:" "$log" | sed "s/^/[$name] cra.log /"
-  "$PROBE" measure "$screen" "$pid" "$name" "$OUT/$name.png" || FAILED=1
+  local window; window="$(sed -nE "s/.*drawn shadow $name:.* window=([0-9]+).*/\1/p" "$log" | tail -1)"
+  "$PROBE" measure "$screen" "$pid" "$name" "$OUT/$name.png" "$window" || FAILED=1
   # 1.0.4 draws the shadow and the line itself again from macOS 27.3 on (#2266), which no runner has: played on 27.0.
-  if [ "$(sw_vers -productVersion | cut -d. -f1)" = 27 ]; then
+  # 1.0.3 has no such rule and can't read a minor version there.
+  if [ "$(sw_vers -productVersion | cut -d. -f1)" = 27 ] && [ "$VERSION" != 1.0.3 ]; then
     { echo "cra://debug?shadowMacOS=27.3"; echo "cra://debug?activate=1"; } >> "$cmd"
     sleep 1.5
     echo "cra://debug?windowRim=as27.3-$name" >> "$cmd"
     until_line "$log" "window rim as27.3-$name:" 10
     grep -h "window rim as27.3-$name:" "$log" | sed "s/^/[as27.3-$name] cra.log /"
-    "$PROBE" measure "$screen" "$pid" "as27.3-$name" "$OUT/as27.3-$name.png" || FAILED=1
+    "$PROBE" measure "$screen" "$pid" "as27.3-$name" "$OUT/as27.3-$name.png" "$window" || FAILED=1
   fi
   cp "$log" "$OUT/$name.cra.log"
+  local now; now="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+  [ "$now" = "$VERSION" ] || { echo "PROBE FAILED: $APP was $VERSION and is $now now"; FAILED=1; }
 }
 
 BEFORE="$(defaults read -g AppleInterfaceStyle 2>/dev/null)"

@@ -3,11 +3,12 @@
 //   edge-probe screen <name>                     the screen's frame, visibleFrame and scale
 //   edge-probe backdrop <name>                   a magenta window over the whole screen, behind every app's; stays up
 //   edge-probe control <name> <Dark|Light>       a plain titled AppKit window, zoomed by AppKit; stays up
-//   edge-probe measure <name> <pid> <label> <png>
+//   edge-probe measure <name> <pid> <label> <png> [<window number>]
 //
 // `measure` prints the window's frame against the screen's visibleFrame, then, for each side, the first pixels inwards from
-// the edge of visibleFrame, averaged along the middle half of the side (a theme's grain would drown a faint line in single
+// the edge of visibleFrame (of the screen where they are within 12 pt, as beside a hidden Dock), averaged along the middle half of the side (a theme's grain would drown a faint line in single
 // pixels). Magenta there is a gap: nothing covers it. Pixels lighter than the window 4 pt further in are a line at its edge.
+// Last, a PNG in base64, 8 times enlarged: the middle of the left, right, top and bottom side, then the bottom right corner.
 import AppKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -32,21 +33,22 @@ func topLeft(_ r: NSRect) -> CGRect { CGRect(x: r.minX, y: primaryTop - r.maxY, 
 
 func describe(_ r: CGRect) -> String { "\(r.minX),\(r.minY) \(r.width)x\(r.height)" }
 
-/// The largest normal-level window of a process: its frame, y down.
-func mainWindow(of pid: pid_t) -> (id: Int, frame: CGRect)? {
+/// The window with this number, or the largest normal-level one of a process: its frame, y down. Cra's drawn shadow is a
+/// window of its own, larger than the window it belongs to, so Cra's go by number.
+func mainWindow(of pid: pid_t, number: Int?) -> (id: Int, frame: CGRect)? {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { w -> (id: Int, frame: CGRect)? in
         guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid, (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
               let id = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, let dict = w[kCGWindowBounds as String] as? NSDictionary,
               let frame = CGRect(dictionaryRepresentation: dict) else { return nil }
-        return (id, frame)
+        return number == nil || number == id ? (id, frame) : nil
     }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
 }
 
 func isMagenta(_ p: [Int]) -> Bool { p[0] > 180 && p[2] > 180 && p[1] < 90 }
 
-func measure(pid: pid_t, label: String, png: String) {
-    guard let window = mainWindow(of: pid) else { fail("no window of process \(pid) on screen") }
+func measure(pid: pid_t, label: String, png: String, number: Int?) {
+    guard let window = mainWindow(of: pid, number: number) else { fail("no window of process \(pid) on screen") }
     let whole = topLeft(screen.frame), visible = topLeft(screen.visibleFrame), w = window.frame
     print("[\(label)] window \(describe(w)) visible \(describe(visible)) screen \(describe(whole)) scale \(screen.backingScaleFactor)")
     print("[\(label)] frame gap in points: left \(w.minX - visible.minX) right \(visible.maxX - w.maxX) "
@@ -67,8 +69,11 @@ func measure(pid: pid_t, label: String, png: String) {
         rep.getPixel(&p, atX: x, y: y)
         return Array(p[0..<3])
     }
-    let left = Int(((visible.minX - whole.minX) * scale).rounded()), right = Int(((visible.maxX - whole.minX) * scale).rounded()) - 1
-    let top = Int(((visible.minY - whole.minY) * scale).rounded()), bottom = Int(((visible.maxY - whole.minY) * scale).rounded()) - 1
+    func side(_ visible: CGFloat, _ whole: CGFloat) -> CGFloat { abs(visible - whole) <= 12 ? whole : visible }
+    let left = Int(((side(visible.minX, whole.minX) - whole.minX) * scale).rounded())
+    let right = Int(((side(visible.maxX, whole.maxX) - whole.minX) * scale).rounded()) - 1
+    let top = Int(((side(visible.minY, whole.minY) - whole.minY) * scale).rounded())
+    let bottom = Int(((side(visible.maxY, whole.maxY) - whole.minY) * scale).rounded()) - 1
     func along(_ from: Int, _ to: Int, _ t: Double) -> Int { from + Int(Double(to - from) * t) }
     // The middle half, off the corners, which are round.
     let places = (0..<400).map { 0.25 + 0.5 * Double($0) / 399 }
@@ -85,13 +90,34 @@ func measure(pid: pid_t, label: String, png: String) {
         }
         let body = mean(Int((4 * scale).rounded()))
         let rows = (0..<6).map(mean)
-        let uncovered = (0..<6).prefix { d in places.contains { isMagenta(at(d, $0)) } }.count
+        let uncovered = (0..<24).prefix { d in places.contains { isMagenta(at(d, $0)) } }.count
         let lifts = rows.map { row in zip(row, body).reduce(0) { $0 + $1.0 - $1.1 } / 3 }
         let line = lifts.prefix { $0 >= 1.5 }.count
         func list(_ v: [Double]) -> String { v.map { String(format: "%.0f", $0) }.joined(separator: ",") }
         print("[\(label)] \(side): uncovered=\(uncovered)px line=\(line)px body=\(list(body)) edge=\(list(rows[0])) lift="
             + lifts.map { String(format: "%.1f", $0) }.joined(separator: "/"))
     }
+
+    let size = 24, zoom = 8, gap = 8
+    let midX = (left + right) / 2, midY = (top + bottom) / 2, half = size / 2
+    let crops = [(left, midY - half), (right - size + 1, midY - half), (midX - half, top), (midX - half, bottom - size + 1),
+                 (right - size + 1, bottom - size + 1)]
+    let width = crops.count * (size * zoom + gap) - gap, height = size * zoom
+    var bytes = [UInt8](repeating: 255, count: width * height * 4)
+    for (n, crop) in crops.enumerated() {
+        for y in 0..<height {
+            for x in 0..<(size * zoom) {
+                let p = pixel(crop.0 + x / zoom, crop.1 + y / zoom), at = (y * width + n * (size * zoom + gap) + x) * 4
+                for c in 0..<3 { bytes[at + c] = UInt8(max(0, min(255, p[c]))) }
+            }
+        }
+    }
+    let picture = bytes.withUnsafeMutableBytes { raw in
+        CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+    }
+    guard let picture, let out = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:]) else { fail("no crops") }
+    print("[\(label)] png \(out.base64EncodedString())")
 }
 
 switch args[0] {
@@ -125,8 +151,8 @@ case "control":
     }
     app.run()
 case "measure":
-    guard args.count == 5, let pid = pid_t(args[2]) else { fail("measure <screen name> <pid> <label> <png>") }
-    measure(pid: pid, label: args[3], png: args[4])
+    guard args.count == 5 || args.count == 6, let pid = pid_t(args[2]) else { fail("measure <screen name> <pid> <label> <png> [<window>]") }
+    measure(pid: pid, label: args[3], png: args[4], number: args.count == 6 ? Int(args[5]) : nil)
 default:
     fail("unknown command \(args[0])")
 }

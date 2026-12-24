@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   released:
-    name: Cra ${{ matrix.version }} on ${{ matrix.os }}
+    name: ${{ matrix.version }} ${{ matrix.os }} dock-${{ matrix.dock }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -25,6 +25,7 @@ jobs:
         # macos-26: Cra draws the window's shadow and edge line itself. xcode-27 (macOS 27.0): macOS does.
         os: [macos-26, xcode-27]
         version: [1.0.3, 1.0.4]
+        dock: [shown, hidden]
     steps:
       - uses: actions/checkout@v7
 
@@ -42,20 +43,27 @@ jobs:
       - name: A 4K Retina display
         run: scripts/virtual-display.sh 1920 1080
 
+      - name: A hidden Dock
+        if: matrix.dock == 'hidden'
+        run: |
+          defaults write com.apple.dock autohide -bool true
+          killall Dock
+          sleep 4
+
       - name: Measure
         run: |
           set -o pipefail
-          probe/run.sh build/Cra.app "${{ matrix.version }}-${{ matrix.os }}" build/probe "Cra Test Display" main | tee build/probe.txt
+          probe/run.sh build/Cra.app "${{ matrix.version }}-${{ matrix.os }}-dock-${{ matrix.dock }}" build/probe "Cra Test Display" main | tee build/probe.txt
 
       - name: Summary
         if: always()
         run: |
-          { echo "## Cra ${{ matrix.version }} on ${{ matrix.os }}"; echo '```'; cat build/probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Cra ${{ matrix.version }} on ${{ matrix.os }}"; echo '```'; grep -v '\] png ' build/probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: probe-${{ matrix.version }}-${{ matrix.os }}
+          name: probe-${{ matrix.version }}-${{ matrix.os }}-dock-${{ matrix.dock }}
           path: |
             build/probe.txt
             build/probe/*.png
