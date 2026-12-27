@@ -1,0 +1,41 @@
+name: Favorite preview in Mission Control
+on:
+  push:
+    branches: [probe/favorite-mission-control]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'yuhangchill/cra'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify the released app
+        run: |
+          sw_vers
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o Cra.dmg https://github.com/crabrowser/cra/releases/download/v1.0.6/Cra.dmg
+          echo '018e90918653252130f502863192b284070c295c98dcc29db6b3023bea3c4f52  Cra.dmg' | shasum -a 256 -c -
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/image" Cra.dmg >/dev/null
+          ditto image/Cra.app Cra.app
+          hdiutil detach "$PWD/image"
+          codesign --verify --deep Cra.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Cra.app/Contents/Info.plist
+      - name: Hover the Notion favorite, then open Mission Control
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          bash probe/overview.sh | tee evidence/trace.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: overview-${{ matrix.os }}
+          path: evidence/
+          retention-days: 7
