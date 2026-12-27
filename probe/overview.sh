@@ -12,6 +12,16 @@ app="$RUNNER_TEMP/Cra.app/Contents/MacOS/Cra"
 clang -fobjc-arc -framework AppKit scripts/hid-click/click.m -o "$work/move"
 clang -fobjc-arc -framework AppKit scripts/cover-window/cover.m -o "$work/cover"
 clang -fobjc-arc -framework AppKit probe/keys.m -o "$work/keys"
+motion() {
+  osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion' || echo unknown
+}
+# CRA_TEST_REDUCE only changes the app. Check what the disposable desktop actually uses.
+echo "Desktop Reduce Motion before: $(motion)"
+if defaults write com.apple.universalaccess reduceMotion -bool false; then
+  killall Dock || true
+  sleep 4
+fi
+echo "Desktop Reduce Motion after: $(motion)"
 # Same Notion favorite, history and active page arrangement as the app's own test.
 for f in settings.json sidebar.json history.json; do
   sed -n "s/^seed $f //p" Tests/Scenarios/recent-pages-preview.scenario > "$data/$f"
@@ -40,7 +50,7 @@ await_log() {
 snap() { /usr/sbin/screencapture -x -m "$out/$1.png" || echo "No screenshot for $1"; }
 echo "cra://open?url=file://$work/test.html" >> "$cmd"
 sleep 3
-debug 'mainFrame=60,70,1060,690'
+debug 'mainFrame=40,36,940,600'
 sleep 1
 # Another large window makes the browser shrink even on an otherwise empty desktop.
 "$work/cover" "$pid" >"$work/cover.log" 2>&1 &
@@ -82,24 +92,32 @@ snap away
 if ! grep -q 'preview card away: none' "$log"; then echo "Pointer-away control inconclusive"; fi
 debug 'previewDismiss=1'
 sleep 0.3
-for mode in shortcut application; do
+for mode in shortcut application pending; do
   debug 'activate=1'
   sleep 0.5
-  hover "$mode"
+  if [[ "$mode" != pending ]]; then hover "$mode"; fi
   snap "$mode-before"
   python3 -u probe/cra_hover.py --pid "$pid" --main-id "$main" --seconds 5.0 > "$out/$mode.txt" &
   tracker=$!
   sleep 0.55
-  if [[ "$mode" == shortcut ]]; then
+  if [[ "$mode" == pending ]]; then
+    # Enter while Cra's 250 ms timer is still pending. The helper itself
+    # spends 150 ms after posting the mouse movement, so run it in parallel.
+    move "$x" "$y" &
+    sleep 0.07
+    "$work/keys" up &
+  elif [[ "$mode" == shortcut ]]; then
     "$work/keys" up &
   else
     debug 'missionControl=open'
   fi
-  sleep 0.12
+  sleep 0.08
+  snap "$mode-early" &
+  sleep 0.06
   snap "$mode-1" &
-  sleep 0.15
+  sleep 0.08
   snap "$mode-2" &
-  sleep 0.20
+  sleep 0.13
   snap "$mode-3" &
   sleep 0.35
   snap "$mode-4" &

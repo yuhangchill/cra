@@ -72,8 +72,9 @@ def snapshot(windows, pid=None):
 def identify(cra, main_id=None):
     # The card is 238 or 240 pt wide with 24 pt on each side for the shadow.
     # Pick the frontmost containing browser window, ahead of its drawn shadow.
+    # Once attached to the browser a panel can be listed at its parent's level.
     cards = [(i, r) for i, (level, r) in cra.items()
-             if level == 3 and 285 <= r[2] <= 289 and 70 <= r[3] <= 320]
+             if level in (0, 3) and 285 <= r[2] <= 289 and 70 <= r[3] <= 320]
     if len(cards) != 1:
         return None
     card, (cx, cy, _, _) = cards[0]
@@ -88,6 +89,7 @@ def identify(cra, main_id=None):
 def observe(source, seconds, pid=None, main_id=None):
     start = time.monotonic()
     previous = None
+    last_listing = None
     locked = None
     seen_mc = False
     samples = []
@@ -95,6 +97,9 @@ def observe(source, seconds, pid=None, main_id=None):
     while time.monotonic() - start < seconds:
         mc, windows = snapshot(source.read(), pid)
         now = time.monotonic() - start
+        if not locked and (mc, windows) != last_listing:
+            print(f"{now:6.3f}s MC={int(mc)} Cra windows (layer, bounds) {windows}", flush=True)
+            last_listing = (mc, windows)
         if locked is None and not mc:
             ids = identify(windows, main_id)
             if ids:
