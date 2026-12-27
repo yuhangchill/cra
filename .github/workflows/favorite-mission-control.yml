@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        os: [xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -30,7 +30,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Cra.app/Contents/Info.plist
       - name: Hover the Notion favorite, then open Mission Control
         env:
-          PROBE_MODES: swipe shortcut
+          PROBE_MODES: swipe shortcut application pending
         run: |
           set -o pipefail
           mkdir -p evidence
