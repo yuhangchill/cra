@@ -29,6 +29,8 @@ jobs:
           codesign --verify --deep Cra.app
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Cra.app/Contents/Info.plist
       - name: Hover the Notion favorite, then open Mission Control
+        env:
+          PROBE_MODES: swipe shortcut
         run: |
           set -o pipefail
           mkdir -p evidence

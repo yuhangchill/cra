@@ -92,7 +92,7 @@ snap away
 if ! grep -q 'preview card away: none' "$log"; then echo "Pointer-away control inconclusive"; fi
 debug 'previewDismiss=1'
 sleep 0.3
-for mode in shortcut application pending; do
+for mode in ${PROBE_MODES:-shortcut application pending swipe}; do
   debug 'activate=1'
   sleep 0.5
   if [[ "$mode" != pending ]]; then hover "$mode"; fi
@@ -100,6 +100,33 @@ for mode in shortcut application pending; do
   python3 -u probe/cra_hover.py --pid "$pid" --main-id "$main" --seconds 5.0 > "$out/$mode.txt" &
   tracker=$!
   sleep 0.55
+  if [[ "$mode" == swipe ]]; then
+    # A sent gesture is not evidence it worked. Look for the desktop and
+    # the Cra window moving in the screenshots and WindowServer records.
+    "$work/keys" swipe &
+    gesture=$!
+    for i in {1..6}; do
+      sleep 0.32
+      snap "$mode-$i" &
+      if [[ $i == 3 || $i == 5 ]]; then
+        debug 'missionControl=state'
+        debug "previewShown=swipe$i"
+      fi
+    done
+    wait "$gesture"
+    wait "$tracker"
+    cat "$out/$mode.txt"
+    snap "$mode-after"
+    debug 'missionControl=state'
+    debug "previewShown=swipeAfter"
+    "$work/keys" escape
+    sleep 1
+    move 700 440
+    sleep 0.7
+    debug 'previewDismiss=1'
+    sleep 0.3
+    continue
+  fi
   if [[ "$mode" == pending ]]; then
     # Enter while Cra's 250 ms timer is still pending. The helper itself
     # spends 150 ms after posting the mouse movement, so run it in parallel.
