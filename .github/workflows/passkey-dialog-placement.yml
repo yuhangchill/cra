@@ -1,0 +1,292 @@
+# Isolated UI check on the signed Cra release and matching local test fixtures.
+# Apple Passwords is not needed. The confirm sheet is a focus-transition control.
+name: Cra dialog placement
+on:
+  push:
+    branches: [probe/passkey-dialog-placement]
+    paths: [.github/workflows/passkey-dialog-placement.yml]
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.repository == 'yuhangchill/cra'
+    runs-on: xcode-27
+    timeout-minutes: 14
+    steps:
+      - name: Check out Cra 1.0.6 test fixtures
+        uses: actions/checkout@v7
+        with:
+          repository: crabrowser/cra
+          ref: 2ddca4d943ade999813e2ab8f7c0227cba99c104
+          persist-credentials: false
+
+      - name: Verify signed Cra 1.0.6
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          mkdir -p build
+          curl -fLsS --retry 3 'https://github.com/crabrowser/cra/releases/download/v1.0.6/Cra.dmg' -o build/Cra.dmg
+          echo '018e90918653252130f502863192b284070c295c98dcc29db6b3023bea3c4f52  build/Cra.dmg' | shasum -a 256 -c -
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/cra-image" build/Cra.dmg
+          ditto "$RUNNER_TEMP/cra-image/Cra.app" build/Cra.app
+          hdiutil detach "$RUNNER_TEMP/cra-image"
+          codesign --verify --deep build/Cra.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Cra.app/Contents/Info.plist
+
+      - name: Measure dialogs on a virtual Retina display
+        timeout-minutes: 12
+        env:
+          CRA_SCENARIO_SCREEN: "1"
+          CRA_SCENARIO_VM: "1"
+          CRA_TEST_REDUCE: "off"
+          CRA_BUDGETS: report
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/cra-dialog-probe.py" <<'PY'
+          """Cra macOS dialog placement probe. Only runs on isolated localhost fixtures."""
+          import base64
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import secrets
+          import subprocess
+          import tempfile
+          import time
+          from urllib.parse import quote, urlencode
+
+          SCENARIOS = Path('Tests/Scenarios')
+          OUTPUT = Path('build/scenarios')
+          REPORT = []
+          ERRORS = []
+          NAMES = ('ProbeAlpha', 'ProbeBeta')
+          SAMPLE = re.compile(r'page dialog ([-\w]+): (\w+) (\d+)x(\d+) at=(\w+) front=([01]) .*? dx=(-?\d+) top=(-?\d+)')
+          # Loose diagnostic thresholds in AppKit points. Leave room for native widget borders.
+          TOP_MAX, DX_MAX, DRIFT_MAX = 48, 32, 24
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          def geometry(name, line, picker=False, baseline=None):
+              match = SAMPLE.search(line)
+              require(match, name + ' has no page-relative coordinates')
+              _, kind, width, height, at, front, dx, top = match.groups()
+              width, height, dx, top = map(int, (width, height, dx, top))
+              reasons = []
+              if kind != 'chrome' or at != 'page' or front != '1' or min(width, height) < 100:
+                  reasons.append('placement or visibility')
+              if abs(dx) > DX_MAX or abs(top) > TOP_MAX:
+                  reasons.append('offset')
+              if baseline and max(abs(dx-baseline[0]), abs(top-baseline[1])) > DRIFT_MAX:
+                  reasons.append('drift')
+              if picker and not all(word in line for word in NAMES):
+                  reasons.append('two-account picker unconfirmed')
+              result = ', '.join(reasons) or 'OK'
+              REPORT.append((name, width, height, dx, top, at, front, result))
+              if reasons:
+                  ERRORS.append(name + ' / ' + result)
+              return dx, top
+
+          def control(scenario, label):
+              # Use two existing scenarios unchanged, with their original success checks.
+              run = subprocess.run(['scripts/scenario.sh', scenario], timeout=180,
+                                   env=dict(os.environ, GITHUB_STEP_SUMMARY=''))
+              directory = OUTPUT / scenario
+              lines = [line for p in directory.glob('cra*.log')
+                       for line in p.read_text(errors='replace').splitlines()
+                       if 'page dialog ' + label + ': chrome ' in line]
+              require(lines, scenario + ' missing (skipped or no Chromium dialog)')
+              geometry(scenario, lines[-1])
+              require(run.returncode == 0, scenario + ' did not finish cleanly')
+
+          def b64(data):
+              return base64.b64encode(data).decode('ascii')
+
+          def test_credential(name):
+              # Ephemeral PKCS#8 fixture key. No saved passkeys, personal profiles or remote service.
+              key = subprocess.check_output(['openssl', 'genpkey', '-algorithm', 'EC',
+                                             '-pkeyopt', 'ec_paramgen_curve:prime256v1'])
+              der = subprocess.check_output(['openssl', 'pkcs8', '-topk8', '-nocrypt',
+                                             '-outform', 'DER'], input=key)
+              return dict(credentialId=b64(secrets.token_bytes(32)), isResidentCredential=True,
+                          rpId='localhost', userHandle=b64(secrets.token_bytes(16)),
+                          userName=name, userDisplayName=name, privateKey=b64(der), signCount=0)
+
+          class Driver:
+              def __init__(self, directory, data, process):
+                  self.commands = directory / 'commands'
+                  self.log = data / 'cra.log'
+                  self.process = process
+                  self.serial = 0
+
+              def wait(self, pattern, offset=0, timeout=9):
+                  deadline = time.monotonic() + timeout
+                  while time.monotonic() < deadline:
+                      if self.log.is_file():
+                          with self.log.open('rb') as stream:
+                              stream.seek(offset)
+                              current = stream.read().decode('utf8', errors='replace')
+                          match = re.search(pattern, current)
+                          if match:
+                              return match
+                      if self.process.poll() is not None:
+                          break
+                      time.sleep(.06)
+                  raise ValueError('missing readout ' + pattern[:76])
+
+              def send(self, **params):
+                  offset = self.log.stat().st_size
+                  url = 'cra://debug?' + urlencode(params, quote_via=quote)
+                  with self.commands.open('a') as stream:
+                      stream.write(url + '\n')
+                  return offset
+
+              def cdp(self, method, **params):
+                  offset = self.send(cdp=method, params=json.dumps(params, separators=(',', ':')))
+                  match = self.wait(r'Cra cdp ' + re.escape(method) + r' → ([^\r\n]+)[\r\n]', offset)
+                  require(not match[1].startswith('error'), method + ' failed')
+                  result = json.loads(match[1])
+                  require('exceptionDetails' not in result, method + ' raised an exception')
+                  return result
+
+              def js(self, expression):
+                  return self.cdp('Runtime.evaluate', expression=expression, userGesture=True,
+                                  returnByValue=True)['result'].get('value')
+
+              def dialog(self, kind, press=False):
+                  deadline = time.monotonic() + 7
+                  while time.monotonic() < deadline:
+                      self.serial += 1
+                      label = 'p' + str(self.serial)
+                      offset = self.send(pageDialogs=label, **({'press':'Cancel'} if press else {}))
+                      end = 'pressed Cancel' if press else r'n=\d+'
+                      self.wait('page dialogs ' + label + ': ' + end, offset)
+                      with self.log.open('rb') as stream:
+                          stream.seek(offset)
+                          rows = [s for s in stream.read().decode('utf8', errors='replace').splitlines()
+                                  if 'page dialog ' + label + ': ' in s]
+                      if len(rows) > 1:
+                          raise ValueError('ambiguous dialog ownership')
+                      if rows and ': ' + kind + ' ' in rows[0] and 'Cancel' in rows[0]:
+                          return rows[0]
+                      require(not press, 'unconfirmed cancel target')
+                      time.sleep(.1)
+                  raise ValueError('no ' + kind + ' dialog with Cancel')
+
+              def exercise(self):
+                  self.wait(r'page dialogs wa-ready: n=0', timeout=65)
+                  require(self.js("location.hostname==='localhost' && isSecureContext && document.hasFocus()") is True,
+                          'localhost fixture is missing, insecure or unfocused')
+                  self.cdp('WebAuthn.enable', enableUI=True)
+                  auth = self.cdp('WebAuthn.addVirtualAuthenticator', options=dict(
+                      protocol='ctap2', transport='internal', hasResidentKey=True, hasUserVerification=True,
+                      automaticPresenceSimulation=False, isUserVerified=False))['authenticatorId']
+                  for name in NAMES:
+                      self.cdp('WebAuthn.addCredential', authenticatorId=auth, credential=test_credential(name))
+
+                  baseline = None
+                  for label in ('direct', 'after-sheet'):
+                      request = ("settle('" + label + "',navigator.credentials.get({publicKey:{"
+                                 "challenge:crypto.getRandomValues(new Uint8Array(32)),"
+                                 "userVerification:'preferred',timeout:60000}}))")
+                      if label == 'direct':
+                          require(self.js(request) == 'direct asked', 'request did not start')
+                      else:
+                          # This sheet exercises a focus transition. It cannot impersonate AuthenticationServices.
+                          code = ("setTimeout(()=>{if(!confirm('Probe sheet')){" + request + "}},30);'armed'")
+                          require(self.js(code) == 'armed', 'sheet did not start')
+                          sheet = self.dialog('alert')
+                          require('sheet=1' in sheet and 'Probe sheet' in sheet, 'missing native control sheet')
+                          self.dialog('alert', press=True)
+                      first = self.dialog('chrome')
+                      geometry(label + ' first', first, True, baseline)
+                      time.sleep(.9)
+                      stable = geometry(label + ' settled', self.dialog('chrome'), True, baseline)
+                      if label == 'direct':
+                          baseline = stable
+                          self.send(pageDialogs='wa-half')
+                      else:
+                          self.send(windowSize='1060x716')
+                          time.sleep(1)
+                          geometry('after resize', self.dialog('chrome'), True, baseline)
+                      self.dialog('chrome', press=True)
+                      for _ in range(12):
+                          if self.js("state['" + label + "']") == 'NotAllowedError':
+                              break
+                          time.sleep(.1)
+                      else:
+                          raise ValueError('request did not report cancellation')
+                  self.cdp('WebAuthn.disable')
+
+          def chooser():
+              name = 'picker-placement-probe'
+              source = (SCENARIOS / 'page-webauthn.scenario').read_text()
+              setup, sep, _ = source.partition('cra://debug?cdp=Runtime.evaluate')
+              require(sep and 'requires screen' in setup, 'unexpected Cra fixture version')
+              path = SCENARIOS / (name + '.scenario')
+              # Retain the exact focus and localhost setup from upstream. Each handshake has a fresh tag.
+              with path.open('x') as f:
+                  f.write(setup + 'cra://debug?pageDialogs=wa-ready\n'
+                          'expect-log page dialogs wa-half: n=\nexpect-log page dialogs wa-done: n=\nreject-log fault:\n')
+              try:
+                  with tempfile.TemporaryDirectory(prefix='cra-picker-', dir='/tmp') as tmp:
+                      env = dict(os.environ, CRA_SCENARIO_DATA=tmp, GITHUB_STEP_SUMMARY='')
+                      proc = subprocess.Popen(['scripts/scenario.sh', name], env=env)
+                      driver = Driver(OUTPUT / name, Path(tmp), proc)
+                      try:
+                          driver.exercise()
+                      finally:
+                          if driver.commands.exists() and driver.log.exists() and proc.poll() is None:
+                              driver.send(pageDialogs='wa-half')
+                              driver.send(pageDialogs='wa-done')
+                          proc.wait(timeout=100)
+                      require(proc.returncode == 0, 'probe scenario reported a failure')
+              finally:
+                  path.unlink(missing_ok=True)
+
+          def main():
+              os.environ.pop('CRA_FLAGS', None)
+              os.environ.pop('CRA_SCENARIO_DATA', None)
+              for name, test in [('HTTP', lambda: control('page-dialog-sign-in','sign-in')),
+                                 ('USB', lambda: control('page-webauthn','key')), ('Picker', chooser)]:
+                  try:
+                      test()
+                  except Exception as error:
+                      ERRORS.append(name + ' / ' + type(error).__name__ + ' ' + str(error)[:130])
+              lines = ['## Cra dialog placement (pt)', '',
+                       '| Case | Width | Height | dx | top | Region | Front | Result |',
+                       '|---|---:|---:|---:|---:|---|---|---|']
+              lines.extend('| ' + ' | '.join(map(str, row)) + ' |' for row in REPORT)
+              lines.extend(['', 'The control sheet is a JavaScript confirm shown natively by Cra. '
+                            'The virtual authenticator does not exercise Apple Passwords or Touch ID.',
+                            '', 'Diagnostic limits in pt are 32 horizontal, 48 vertical, 24 drift from direct settled.'])
+              if ERRORS:
+                  lines.extend(['', '### Investigate', ''] + ['- ' + s for s in ERRORS])
+              result = '\n'.join(lines) + '\n'
+              print(result)
+              if os.getenv('GITHUB_STEP_SUMMARY'):
+                  with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+                      f.write(result)
+              return int(bool(ERRORS))
+
+          if __name__ == '__main__':
+              raise SystemExit(main())
+          PY
+          scripts/virtual-display.sh -- python3 -I -u "$RUNNER_TEMP/cra-dialog-probe.py"
+
+      - name: Show only local test dialog readouts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for p in sorted(Path('build/scenarios').glob('*/cra*.log')):
+              print(p.parent.name)
+              for l in dict.fromkeys(p.read_text(errors='replace').splitlines()):
+                  if re.search(r'page dialog (?:sign-in|key|p[0-9]+): ',l):
+                      print(l[:550])
+          PY
