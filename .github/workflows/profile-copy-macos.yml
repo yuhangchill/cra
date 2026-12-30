@@ -63,7 +63,7 @@ jobs:
         run: |
           scripts/coverage.py --base 5207fb7604400b385d4fe44f7a7dbc7115b83647
   mac15:
-    name: macOS 15 · profile, dialogs and desktop
+    name: macOS 15 · profile, dialogs and store
     needs: mac27
     if: ${{ !cancelled() && github.repository == 'yuhangchill/cra' }}
     runs-on: macos-15
@@ -85,6 +85,12 @@ jobs:
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
           python3 -I scripts/settings-index.py --check
+      - name: Check the Swift driver's incremental build options
+        run: |
+          # Xcode 26 lacks file hashing for incremental builds. This clean VM has no objects to reuse.
+          if ! xcrun swiftc -enable-incremental-file-hashing -version >/dev/null 2>&1; then
+            sed -i '' 's/ -enable-incremental-file-hashing / /' scripts/harness-cracore.sh
+          fi
       - name: Render the native sheets in both appearances
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: |
@@ -109,11 +115,8 @@ jobs:
       - name: Store and Chromium importers with synthetic databases
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: scripts/test-store.sh
-      - name: Compile Cra without running a browser
-        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
-        run: |
-          scripts/fetch-sparkle.sh
-          swift build --target Cra -c debug --disable-index-store
+      # The app uses AppKit and FoundationModels symbols from the macOS 27 SDK.
+      # Build the app target in mac27. Run the actual AppKit and store harnesses here on 15.
       - name: Profile copy, sharing and import decisions with synthetic data
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: |
