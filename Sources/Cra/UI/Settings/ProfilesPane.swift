@@ -65,16 +65,21 @@ struct ProfilesPane: View {
             HStack(spacing: 0) {
                 barButton("plus", help: L10n.tr("Create Profile…")) { actions.newProfile() }
                 barDivider
-                barButton("minus", help: current == nil ? L10n.tr("The default Profile cannot be deleted.") : L10n.tr("Delete “\(name)”…")) {
+                barButton("minus", help: deleteHelp(current)) {
                     requestDeletion(current)
                 }
                 .disabled(!canDelete(current))
                 barDivider
                 // Arc renames every profile, its default one too (#666).
-                barButton("rectangle.and.pencil.and.ellipsis", help: L10n.tr("Rename “\(name)”…")) { rename(current) }
+                barButton("square.and.pencil", help: L10n.tr("Rename “\(name)”…")) { rename(current) }
+                    .accessibilityLabel(L10n.tr("Rename “\(name)”…"))
                 barDivider
                 barButton("plus.square.on.square", help: L10n.tr("Duplicate Profile…")) { duplicate(current) }
                     .accessibilityLabel(L10n.tr("Duplicate Profile…"))
+                barDivider
+                barButton("trash", help: deleteHelp(current)) { requestDeletion(current) }
+                    .accessibilityLabel(L10n.tr("Delete Profile"))
+                    .disabled(!canDelete(current))
                 Spacer(minLength: 0)
             }
             .frame(height: 33)
@@ -113,7 +118,12 @@ struct ProfilesPane: View {
         return store.spaces(usingProfile: id).isEmpty
     }
 
-    // Both entry points use the same confirmation, including the full warning and the destructive action.
+    private func deleteHelp(_ id: UUID?) -> String {
+        guard let id else { return L10n.tr("The default Profile cannot be deleted.") }
+        return L10n.tr("Delete “\(store.profileName(id))”…")
+    }
+
+    // The minus, trash button and context menu share the same destructive confirmation.
     private func requestDeletion(_ id: UUID?) {
         guard canDelete(id), let profile = store.profile(id) else { return }
         delete(profile)

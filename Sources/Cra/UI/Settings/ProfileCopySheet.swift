@@ -34,25 +34,22 @@ struct ProfileCopySheet: View {
             } else if valid == nil && ProfileNames.cleaned(typed) != nil {
                 Text(L10n.tr("That Profile name is taken.")).foregroundStyle(.red)
             }
-            Text(L10n.tr("Settings are copied once. Spaces stay where they are. Sign in separately in the new Profile."))
-                .font(.system(size: Design.TypeSize.tooltip)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 6) {
+                Toggle(L10n.tr("Settings"), isOn: .constant(true)).disabled(true)
                 if request.hasContainers {
-                    Toggle(L10n.tr("Tab container names and colors"), isOn: $options.containers)
+                    Toggle(L10n.tr("Containers"), isOn: $options.containers)
                 }
                 if hasExtensions {
-                    Toggle(L10n.tr("Extension list and toolbar pins"), isOn: $options.extensions)
-                    if options.extensions {
-                        hint(L10n.tr("Review and reinstall extensions in the new Profile."))
-                    }
+                    Toggle(L10n.tr("Extensions"), isOn: $options.extensions)
                 }
-                Toggle(L10n.tr("Browsing history"), isOn: $options.history)
-                if options.history {
-                    hint(L10n.tr("Saved visits copy in the background."))
-                }
+                Toggle(L10n.tr("History"), isOn: $options.history)
             }
             .toggleStyle(.checkbox)
+            Text(hasExtensions
+                ? L10n.tr("Passwords and sign-ins aren’t copied. You’ll need to reinstall extensions.")
+                : L10n.tr("Passwords and sign-ins aren’t copied."))
+                .font(.system(size: Design.TypeSize.tooltip)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 if hasExtensions || request.hasContainers {
                     Button(allSelected ? L10n.tr("Select None") : L10n.tr("Select All")) {
@@ -75,10 +72,5 @@ struct ProfileCopySheet: View {
             options.containers = request.hasContainers
             editing = true
         }
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text).font(.system(size: Design.TypeSize.caption)).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
     }
 }
