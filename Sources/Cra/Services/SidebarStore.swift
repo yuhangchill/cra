@@ -5164,6 +5164,20 @@ extension SidebarStore {
         return p
     }
 
+    func duplicateProfile(_ source: UUID?, name: String, options: ProfileCopyOptions) -> BrowserProfile? {
+        guard let copy = ProfileCopy(source: source, name: name, profiles: profiles, defaultName: profileName(nil),
+                                     settings: settings, containers: options.containers ? tabContainers : []) else { return nil }
+        profiles.append(copy.profile)
+        if !copy.containers.isEmpty {
+            tabContainers.append(contentsOf: copy.containers)
+            tabContainersChanged = true
+        }
+        if options.settings { copy.apply(to: &settings) }
+        touch()
+        onProfileNamesChanged()
+        return copy.profile
+    }
+
     /// Renames profile `id`, Default (nil) too, as Arc does (#666). A name of only spaces does nothing.
     func renameProfile(_ id: UUID?, to typed: String) {
         guard let name = ProfileNames.cleaned(typed) else { return }
@@ -5330,6 +5344,7 @@ extension SidebarStore {
         for c in tabContainers where c.profileID == id { removeContainer(c.id) }
         settings.downloadLocations[DownloadLocation.key(profileID: id)] = nil
         settings.setNewDocumentApp(nil, profileID: id)
+        UserDefaults.standard.removeObject(forKey: InitialProfileChoices.key(id))
         ProfileCleanup.schedule(p.directoryName)
         touch()
     }

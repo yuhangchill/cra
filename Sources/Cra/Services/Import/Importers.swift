@@ -964,6 +964,8 @@ extension SidebarStore {
                 self.waitForSecondaryLoad()
                 var changed = 0, visited = 0
                 for (source, rows) in rows {
+                    // A newly duplicated Profile can be deleted while its history is being read.
+                    if let id = source.profile, self.profile(id) == nil { continue }
                     let entries = ImportedTypedHistory.merging(rows.typed, into: self.history, profile: source.profile)
                     self.adoptHistory(entries)
                     changed += entries.count

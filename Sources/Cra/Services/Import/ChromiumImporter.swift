@@ -276,7 +276,29 @@ enum ChromiumImporter {
     /// The same with a secret already read (Dia's sidebar needs it too: one prompt for both).
     static func credentials(browser: String, profiles: [ChromiumProfile], secret: String,
                             cookies: Bool, passwords: Bool) throws -> ImportedCredentials {
-        let key = ChromiumCrypto.key(fromSecret: secret)
+        try credentials(browser: browser, profiles: profiles, key: ChromiumCrypto.key(fromSecret: secret),
+                        cookies: cookies, passwords: passwords)
+    }
+
+    /// The Profile already belongs to Cra. Only the two explicitly chosen categories enter the regular importer.
+    static func stageProfileCopy(_ source: ChromiumProfile, into map: ImportProfileMap, passwords: Bool, signIns: Bool) throws -> Bool {
+        guard passwords || signIns else { return false }
+        guard let target = map.folders[source.id], target != source.id, target.hasPrefix("Profile "),
+              UUID(uuidString: String(target.dropFirst("Profile ".count))) != nil else { throw CredentialImportError.unreadable("Cra") }
+        let exists = { (file: String) in FileManager.default.fileExists(atPath: source.dir.appendingPathComponent(file).path) }
+        let logins = passwords && exists("Login Data")
+        let cookies = signIns && (exists("Cookies") || exists("Network/Cookies"))
+        guard cookies || logins else { return false }
+        guard let key = SafeStorage.key else { throw CredentialImportError.keychainDenied("Cra") }
+        let rows = try credentials(browser: "Cra", profiles: [source], key: key, cookies: cookies, passwords: logins)
+        guard !rows.isEmpty else { return false }
+        guard CredentialImport.stage(rows, profiles: map) else { throw CredentialImportError.unreadable("Cra") }
+        return true
+    }
+
+    /// A Profile duplicated inside Cra uses the same Safe Storage as its source.
+    private static func credentials(browser: String, profiles: [ChromiumProfile], key: Data,
+                            cookies: Bool, passwords: Bool) throws -> ImportedCredentials {
         var out = ImportedCredentials()
         var readAny = false
         for p in profiles {

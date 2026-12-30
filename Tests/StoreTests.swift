@@ -257,6 +257,7 @@ enum StoreTests {
             { duplicateRenamedTabKeepsCustomName() },
             { tabContainersFollowTheirTabs() },
             { tabContainersShareTheirLoginsAcrossSpaces() },
+            { duplicateProfileLeavesSpacesAlone() },
             { aSpaceUsesAProfileOrContainers() },
             { aSpaceOpensNewTabsInItsDefaultContainer() },
             { aSplitsNewPaneOpensInTheSpacesDefaultContainer() },
@@ -9238,6 +9239,36 @@ enum StoreTests {
         expect(store.freshPageContainer(inSpace: UUID()) == nil, "nor does a space that's gone")
     }
 
+    @MainActor
+    private static func duplicateProfileLeavesSpacesAlone() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let original = store.createProfile(name: "Studio")
+        let space = store.createSpace(title: "Design", emoji: "✏️").id
+        store.setProfile(original.id, forSpace: space)
+        store.settings.setNewDocumentApp(.notionPage, profileID: original.id)
+        let container = store.addContainer(name: "Research", color: .blue, profileID: original.id)
+        var options = ProfileCopyOptions()
+        guard let copy = store.duplicateProfile(original.id, name: "Studio 2", options: options) else {
+            return expect(false, "a profile can be duplicated while in use")
+        }
+        expect(store.profileID(space: space) == original.id && store.spaces(usingProfile: copy.id).isEmpty, "no space moved")
+        expect(store.settings.newDocumentApp(profileID: copy.id) == .notionPage, "the copy has the chosen settings")
+        let own = store.tabContainers.first { $0.profileID == copy.id }
+        expect(own?.name == container.name && own?.id != container.id, "a new container has its own storage")
+        options.settings = false
+        options.containers = false
+        guard let blank = store.duplicateProfile(original.id, name: "Blank", options: options) else {
+            return expect(false, "a copy can start without settings or containers")
+        }
+        expect(store.settings.newDocumentApp(profileID: blank.id) == nil, "new profile defaults")
+        expect(!store.tabContainers.contains { $0.profileID == blank.id }, "no containers copied")
+        expect(store.duplicateProfile(original.id, name: " blank ", options: options) == nil, "no name collision")
+        store.deleteProfile(original.id)
+        expect(store.profile(original.id) != nil, "a space protects its profile")
+        store.deleteProfile(copy.id)
+        expect(store.profile(copy.id) == nil && store.tabContainers.contains(container), "deleting the copy leaves its source alone")
+    }
+
     /// Each space uses a profile or containers, never both (Discussion #1749, Toni's way 3, Victor 16 Dec 2026): a space on
     /// a profile has no containers, a tab that lands in one takes its profile, a tab opened straight into a container goes
     /// to a space on Default (one is made when there is none), and a profile space with container tabs is asked about them.
@@ -13600,6 +13631,21 @@ enum StoreTests {
         let snapshot = SQLiteSnapshot(copying: source.appendingPathComponent("Login Data"))
         var logins = snapshot.map { ChromiumImporter.readLogins($0, key: key) } ?? []
         expect(logins.count == 3, "the three passwords are read")
+        // A duplicate uses the same importer but maps only the requested database to a fresh folder.
+        SafeStorage.prepare(profileIsFree: false)
+        defer { try? fm.removeItem(at: CredentialImport.pendingFile) }
+        let fresh = BrowserProfile(id: UUID(), name: "Copy").directoryName
+        let profile = ChromiumProfile(id: "Default", name: "Studio", dir: source)
+        let map = ImportProfileMap(folders: [profile.id: fresh])
+        let skip = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: false, signIns: true)
+        expect(!skip && !CredentialImport.hasPending, "sign-ins alone skip passwords")
+        let missing = try? ChromiumImporter.stageProfileCopy(profile, into: ImportProfileMap(), passwords: true, signIns: false)
+        expect(missing == nil && !CredentialImport.hasPending, "never fall back to Default")
+        let copied = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: true, signIns: false)
+        let base = try folder("Default", "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('version', '1');")
+        CredentialImport.applyPending(root: root)
+        expect(copied && schemes(root.appendingPathComponent(fresh)) == schemes(source), "passwords go to the new profile")
+        expect(schemes(base).isEmpty && !CredentialImport.hasPending, "Default remains empty")
         // Staged by a Cra from before #2492: the file has no scheme.
         let staged = try JSONDecoder().decode(ImportedLogin.self, from: Data("""
             {"originURL":"https://router.example/","actionURL":"","usernameElement":"","username":"staged","passwordElement":"",
@@ -13756,6 +13802,14 @@ enum StoreTests {
         expect(values == ["value-frame", "value-own", "value-sid"], "every cookie that decrypts is in the profile, under Cra's key: \(values)")
         expect(rows.map { "\($0["top_frame_site_key"] ?? "") \($0["has_cross_site_ancestor"] ?? "")" } == ["https://other.test 1", "https://example.test 0", " 1"],
                "partitioned cookies stay under their site")
+        let fresh = BrowserProfile(id: UUID(), name: "Copy").directoryName
+        let profile = ChromiumProfile(id: "Profile X", name: "Studio", dir: cra.appendingPathComponent("Profile X"))
+        let map = ImportProfileMap(folders: [profile.id: fresh])
+        let staged = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: false, signIns: true)
+        CredentialImport.applyPending(root: cra)
+        let copied = SQLiteSnapshot(copying: cra.appendingPathComponent(fresh + "/Cookies"))
+        expect(staged && copied?.rows("SELECT name FROM cookies").count == 3, "the selected sign-ins go to the duplicate")
+        expect(!FileManager.default.fileExists(atPath: cra.appendingPathComponent(fresh + "/Login Data").path), "no passwords requested")
         expect(!CredentialImport.hasPending, "nothing stays staged")
     }
 
