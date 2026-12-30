@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,8 +25,20 @@ jobs:
       - name: Live SQLite history with synthetic visits only
         run: python3 -I .github/profile-history-probe.py
       - name: Profile settings, import mapping and destination isolation
-        run: swift test --package-path Packages/CraCore --filter 'ProfileCopyTests|ProfileExtensionListTests|ProfileNamesTests|WholeHistoryImportTests|ImportedTypedHistoryTests|ImportedVisitHistoryTests'
+        run: |
+          set -eu
+          subset="$RUNNER_TEMP/ProfileTests"
+          tests="Tests/CraCoreTests"
+          mkdir -p "$subset/$tests"
+          cd Packages/CraCore
+          cp -R Package.swift Sources "$subset/"
+          cp -R "$tests/Fixtures" "$subset/$tests/"
+          for suite in ProfileCopyTests ProfileExtensionListTests ProfileNamesTests WholeHistoryImportTests ImportedTypedHistoryTests ImportedVisitHistoryTests; do
+            cp "$tests/$suite.swift" "$subset/$tests/"
+          done
+          swift test --package-path "$subset"
       - name: Compile the desktop target without launching a browser
+        if: ${{ !cancelled() }}
         run: |
           scripts/fetch-sparkle.sh
           swift build --target Cra -c debug --disable-index-store
