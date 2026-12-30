@@ -35,6 +35,8 @@ extension SettingsIndex {
         SettingsEntry(tab: .general, section: "When Cra opens", title: "Open Cra at login", detail: "Cra opens by itself when you log in to your Mac.", marked: true),
         SettingsEntry(tab: .general, section: "When Cra opens", title: "Restore windows from the last session", detail: "Reopen every window you had open when you quit.", marked: true),
         SettingsEntry(tab: .general, section: "When Cra opens", title: "Start on a new tab", detail: "When Cra opens, it starts on a new tab instead of the tab you used last.", marked: true),
+        SettingsEntry(tab: .profiles, section: "", title: "Duplicate Profile…", detail: "", marked: false),
+        SettingsEntry(tab: .profiles, section: "", title: "Delete Profile…", detail: "", marked: false),
         SettingsEntry(tab: .profiles, section: "", title: "Search Settings…", detail: "", marked: false),
         SettingsEntry(tab: .profiles, section: "", title: "Include search engine suggestions", detail: "", marked: false),
         SettingsEntry(tab: .profiles, section: "", title: "Archive tabs after", detail: "", marked: false),

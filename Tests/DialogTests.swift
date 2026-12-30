@@ -627,15 +627,18 @@ enum DialogTests {
         ]
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (name, dialog) in examples {
-            let window = dialog.prepareWindow()
-            window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-            guard let view = window.contentView else { fatalError("Dialog content missing") }
-            let bitmap = bitmap(of: view)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else { fatalError("Dialog PNG missing") }
-            try png.write(to: folder.appendingPathComponent(name + ".png"))
-            window.close()
-        }
+        for (name, dialog) in examples { try snapshot(dialog, name: name, in: folder) }
+    }
+
+    @MainActor
+    private static func snapshot(_ dialog: AppDialog, name: String, in folder: URL) throws {
+        let window = dialog.prepareWindow()
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        guard let view = window.contentView else { fatalError("Dialog content missing") }
+        let bitmap = bitmap(of: view)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { fatalError("Dialog PNG missing") }
+        try png.write(to: folder.appendingPathComponent(name + ".png"))
     }
 
     @MainActor
@@ -666,8 +669,32 @@ enum DialogTests {
             return host.bounds.size
         }
         let request = ProfileCopyRequest(source: nil, name: "Studio", review: list(3), hasContainers: true)
+        let appearance = NSApp.appearance
+        defer { NSApp.appearance = appearance }
+        expect(AppDialog.profileCopyResult(restart: false, failed: []) == nil, "no prompt for a finished copy")
+        let failure = AppDialog.profileCopyResult(restart: false, failed: ["History"])
+        expect(failure?.actions.buttons.count == 1 && failure?.message.contains("History") == true,
+               "an incomplete copy without staged data offers only acknowledgement")
         for dark in [true, false] {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let mode = dark ? "dark" : "light"
+            let delete = AppDialog.profileDeletion("Studio Copy")
+            expect(delete.actions.buttons.map(\.role) == [.destructive, .cancel], "profile deletion keeps the destructive confirmation")
+            guard let restart = AppDialog.profileCopyResult(restart: true, failed: []) else { fatalError("Restart prompt missing") }
+            expect(restart.actions.keyOutcome(keyCode: 36, modifiers: 0, hasMarkedText: false) == .swallow,
+                   "a second Return cannot restart Cra")
+            expect(restart.actions.keyOutcome(keyCode: 53, modifiers: 0, hasMarkedText: false) == .press(1),
+                   "Escape defers the restart")
+            if let directory {
+                let folder = URL(fileURLWithPath: directory, isDirectory: true)
+                try snapshot(delete, name: "profile-delete-" + mode, in: folder)
+                try snapshot(restart, name: "profile-restart-" + mode, in: folder)
+            }
+            let toolbar = ProfileToolbar(name: "Studio", deleteHelp: "Delete “Studio”…", canDelete: true,
+                                         hairline: Color.primary.opacity(0.1), create: {}, delete: {}, rename: {}, duplicate: {})
+            let bar = try render(toolbar.frame(width: 205).background(Color(nsColor: .windowBackgroundColor)),
+                                 name: "profile-toolbar-" + mode)
+            expect(bar == NSSize(width: 205, height: 33), "profile actions fit in the original list footer")
             let copy = ProfileCopySheet(request: request, taken: ["Studio"], available: true) { _, _ in }
             let size = try render(copy.environment(\.colorScheme, dark ? .dark : .light), name: "duplicate-" + mode)
             expect(size.width == 496 && size.height < 600, "the copy options fit the profile dialog")

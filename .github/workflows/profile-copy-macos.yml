@@ -14,10 +14,10 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 70
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 10
       - name: Require macOS 27
         id: os
         run: |
@@ -29,17 +29,26 @@ jobs:
           swift --version
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
+          python3 -I scripts/settings-index.py --check
       - name: Render the native sheets in both appearances
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
-        run: CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets" scripts/test-dialogs.sh
+        run: |
+          export CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets"
+          scripts/test-dialogs.sh
+          for mode in light dark; do
+            for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete profile-restart; do
+              test -s "$CRA_DIALOG_SNAPSHOTS/$view-$mode.png"
+            done
+          done
       - name: Save the synthetic profile captures
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Profile-sheets-macOS-27
           path: |
             ${{ runner.temp }}/sheets/duplicate-*.png
             ${{ runner.temp }}/sheets/extensions-*.png
+            ${{ runner.temp }}/sheets/profile-*.png
           retention-days: 10
           if-no-files-found: error
       - name: Store and Chromium importers with synthetic databases
@@ -60,10 +69,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 70
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 10
       - name: Require macOS 15
         id: os
         run: |
@@ -75,17 +84,26 @@ jobs:
           swift --version
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
+          python3 -I scripts/settings-index.py --check
       - name: Render the native sheets in both appearances
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
-        run: CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets" scripts/test-dialogs.sh
+        run: |
+          export CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets"
+          scripts/test-dialogs.sh
+          for mode in light dark; do
+            for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete profile-restart; do
+              test -s "$CRA_DIALOG_SNAPSHOTS/$view-$mode.png"
+            done
+          done
       - name: Save the synthetic profile captures
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Profile-sheets-macOS-15
           path: |
             ${{ runner.temp }}/sheets/duplicate-*.png
             ${{ runner.temp }}/sheets/extensions-*.png
+            ${{ runner.temp }}/sheets/profile-*.png
           retention-days: 10
           if-no-files-found: error
       - name: Store and Chromium importers with synthetic databases

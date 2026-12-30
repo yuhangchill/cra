@@ -63,11 +63,14 @@ struct ProfileCopySheet: View {
             .accessibilityValue(expanded ? L10n.tr("Expanded") : L10n.tr("Collapsed"))
             .padding(.top, 14)
             if expanded { choices.padding(.top, 10) }
-            Text(L10n.tr("Sign-ins include cookies. Some sites may ask you to sign in again."))
-                .font(.system(size: Design.TypeSize.body))
-                .foregroundStyle(Color(palette.body))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 18)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.tr("Sign-ins include cookies. Some sites may ask you to sign in again."))
+                Text(L10n.tr("Passwords, sign-ins and some extensions load when Cra restarts."))
+            }
+            .font(.system(size: Design.TypeSize.body))
+            .foregroundStyle(Color(palette.body))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 18)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 7) {
                     selectionButton

@@ -3,7 +3,7 @@ import CraEngine
 import SwiftUI
 
 /// Arc's Profiles tab (Arc 1.172.2, GitHub #372): a line on what a profile is, the list of profiles on the left
-/// ("Your Profiles", how many Spaces use each, + − and rename under it) and the chosen profile's cards on the right:
+/// ("Your Profiles", how many Spaces use each, + −, rename and duplicate under it) and the chosen profile's cards on the right:
 /// its search engine, how long tabs stay before they are archived, the app "New …" documents open in (#375), where
 /// downloads go, and "Your Data and Settings", which open Chromium's pages for that profile. Arc only deletes profiles no space uses, and never Default.
 /// Cra adds the search engines added for every profile, the website languages and "Rebuild from Arc…" to the right-hand cards.
@@ -74,27 +74,9 @@ struct ProfilesPane: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             Rectangle().fill(Color.settingsHairline).frame(height: 1)
-            HStack(spacing: 0) {
-                barButton("plus", help: L10n.tr("Create Profile…")) { actions.newProfile() }
-                barDivider
-                barButton("minus", help: deleteHelp(current)) {
-                    requestDeletion(current)
-                }
-                .disabled(!canDelete(current))
-                barDivider
-                // Arc renames every profile, its default one too (#666).
-                barButton("square.and.pencil", help: L10n.tr("Rename “\(name)”…")) { rename(current) }
-                    .accessibilityLabel(L10n.tr("Rename “\(name)”…"))
-                barDivider
-                barButton("plus.square.on.square", help: L10n.tr("Duplicate Profile…")) { duplicate(current) }
-                    .accessibilityLabel(L10n.tr("Duplicate Profile…"))
-                barDivider
-                barButton("trash", help: deleteHelp(current)) { requestDeletion(current) }
-                    .accessibilityLabel(L10n.tr("Delete Profile"))
-                    .disabled(!canDelete(current))
-                Spacer(minLength: 0)
-            }
-            .frame(height: 33)
+            ProfileToolbar(name: name, deleteHelp: deleteHelp(current), canDelete: canDelete(current), hairline: .settingsHairline,
+                           create: { actions.newProfile() }, delete: { requestDeletion(current) },
+                           rename: { rename(current) }, duplicate: { duplicate(current) })
         }
         .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous).fill(Color(nsColor: SettingsPalette.card)))
@@ -120,7 +102,7 @@ struct ProfilesPane: View {
         .contextMenu {
             Button(L10n.tr("Duplicate Profile…")) { duplicate(id) }
             Divider()
-            Button(L10n.tr("Delete “\(name)”…"), role: .destructive) { requestDeletion(id) }
+            Button(L10n.tr("Delete Profile…"), role: .destructive) { requestDeletion(id) }
                 .disabled(!canDelete(id))
         }
     }
@@ -135,21 +117,11 @@ struct ProfilesPane: View {
         return L10n.tr("Delete “\(store.profileName(id))”…")
     }
 
-    // The minus, trash button and context menu share the same destructive confirmation.
+    // The minus button and context menu share the same destructive confirmation.
     private func requestDeletion(_ id: UUID?) {
         guard canDelete(id), let profile = store.profile(id) else { return }
         delete(profile)
     }
-
-    private func barButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13)).frame(width: symbol == "plus" || symbol == "minus" ? 29 : 38, height: 33)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help(help)
-    }
-
-    private var barDivider: some View { Rectangle().fill(Color.settingsHairline).frame(width: 1, height: 33) }
 
     // MARK: Detail
 
@@ -431,13 +403,13 @@ struct ProfilesPane: View {
     private func showCopyResult() {
         guard let result = copyResult else { return }
         copyResult = nil
-        let restart = L10n.tr("Restart Cra to finish importing the selected data.")
-        if !result.failed.isEmpty {
-            let missed = SharedExtensions.joined(result.failed)
-            let detail = L10n.tr("Some data couldn’t be copied (\(missed)).")
-            AppDialog(title: L10n.tr("Profile created"), message: result.restart ? detail + "\n\n" + restart : detail).runModal()
-        } else if result.restart {
-            AppDialog(title: L10n.tr("Profile created"), message: restart).runModal()
+        guard let dialog = AppDialog.profileCopyResult(restart: result.restart, failed: result.failed) else { return }
+        let response = dialog.runModal()
+        guard result.restart, response == .alertFirstButtonReturn else { return }
+        DispatchQueue.main.async {
+            guard let app = NSApp.delegate as? AppDelegate,
+                  !DownloadHistory.shared.hasRunningDownloads || app.confirmQuitCancellingDownloads() else { return }
+            app.relaunch()
         }
     }
 
@@ -455,9 +427,7 @@ struct ProfilesPane: View {
 
     private func delete(_ profile: BrowserProfile) {
         guard let window = AppDialog.parentWindow else { return }
-        let dialog = AppDialog(title: L10n.tr("Delete “\(profile.name)”?"),
-                               message: L10n.tr("Deleting this Profile will permanently remove any cookies, history, preferences, and logins that belong to it."),
-                               actions: [DialogAction(L10n.tr("Delete Profile"), role: .destructive), .cancel])
+        let dialog = AppDialog.profileDeletion(profile.name)
         dialog.present(over: window) { response in
             if response == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
         }
