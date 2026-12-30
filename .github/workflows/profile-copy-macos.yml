@@ -10,9 +10,8 @@ concurrency:
 jobs:
   mac:
     if: github.repository == 'yuhangchill/cra'
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    runs-on: xcode-27
+    name: Profile selection · macOS 27
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +21,7 @@ jobs:
       - name: Check the fork's toolchain and baseline
         run: |
           sw_vers
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
           swift --version
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
