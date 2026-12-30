@@ -1,0 +1,25 @@
+name: Profile copy on macOS
+on:
+  push:
+    branches: [probe/profile-copy-macos]
+permissions:
+  contents: read
+concurrency:
+  group: profile-copy-fork-only
+  cancel-in-progress: true
+jobs:
+  mac:
+    if: github.repository == 'yuhangchill/cra'
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Check the fork's toolchain and baseline
+        run: |
+          sw_vers
+          swift --version
+          python3 -I scripts/lint.py
+          python3 -I scripts/l10n.py check
