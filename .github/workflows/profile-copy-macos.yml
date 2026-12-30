@@ -10,16 +10,31 @@ concurrency:
 jobs:
   mac:
     if: github.repository == 'yuhangchill/cra'
-    runs-on: macos-26
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Check the fork's toolchain and baseline
         run: |
           sw_vers
           swift --version
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
+      - name: Profile copy, sharing and import decisions with synthetic data
+        run: |
+          set -eu
+          subset="$RUNNER_TEMP/ProfileTests"
+          tests="Tests/CraCoreTests"
+          mkdir -p "$subset/$tests"
+          cd Packages/CraCore
+          cp -R Package.swift Sources "$subset/"
+          cp -R "$tests/Fixtures" "$subset/$tests/"
+          for suite in ProfileCopyTests ProfileExtensionListTests ProfileNamesTests WholeHistoryImportTests ImportedTypedHistoryTests ImportedVisitHistoryTests SharedExtensionsTests ExtensionProfilesTests; do
+            cp "$tests/$suite.swift" "$subset/$tests/"
+          done
+          swift test --package-path "$subset"
