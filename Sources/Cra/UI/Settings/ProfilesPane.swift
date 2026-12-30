@@ -66,9 +66,9 @@ struct ProfilesPane: View {
                 barButton("plus", help: L10n.tr("Create Profile…")) { actions.newProfile() }
                 barDivider
                 barButton("minus", help: current == nil ? L10n.tr("The default Profile cannot be deleted.") : L10n.tr("Delete “\(name)”…")) {
-                    if let p = store.profile(current) { delete(p) }
+                    requestDeletion(current)
                 }
-                .disabled(current == nil || !store.spaces(usingProfile: current).isEmpty)
+                .disabled(!canDelete(current))
                 barDivider
                 // Arc renames every profile, its default one too (#666).
                 barButton("rectangle.and.pencil.and.ellipsis", help: L10n.tr("Rename “\(name)”…")) { rename(current) }
@@ -100,6 +100,23 @@ struct ProfilesPane: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(L10n.tr("Duplicate Profile…")) { duplicate(id) }
+            Divider()
+            Button(L10n.tr("Delete “\(name)”…"), role: .destructive) { requestDeletion(id) }
+                .disabled(!canDelete(id))
+        }
+    }
+
+    private func canDelete(_ id: UUID?) -> Bool {
+        guard let id, store.profile(id) != nil else { return false }
+        return store.spaces(usingProfile: id).isEmpty
+    }
+
+    // Both entry points use the same confirmation, including the full warning and the destructive action.
+    private func requestDeletion(_ id: UUID?) {
+        guard canDelete(id), let profile = store.profile(id) else { return }
+        delete(profile)
     }
 
     private func barButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
