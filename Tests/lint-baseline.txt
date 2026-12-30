@@ -154,7 +154,7 @@ design-raw-font-size	UI/Settings/MemberCardView.swift	21
 design-raw-font-size	UI/Settings/NotifyMeWatchList.swift	6
 design-raw-font-size	UI/Settings/PluginsPane.swift	3
 design-raw-font-size	UI/Settings/PrivacyPane.swift	1
-design-raw-font-size	UI/Settings/ProfilesPane.swift	18
+design-raw-font-size	UI/Settings/ProfilesPane.swift	17
 design-raw-font-size	UI/Settings/QuickActionsView.swift	6
 design-raw-font-size	UI/Settings/SearchEnginePicker.swift	1
 design-raw-font-size	UI/Settings/SettingsKit.swift	11
