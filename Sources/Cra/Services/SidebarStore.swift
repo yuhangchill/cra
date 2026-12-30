@@ -3181,12 +3181,13 @@ extension SidebarStore {
     /// Arc's New Folder with cards off, from the menu bar's Tabs menu, the command bar, the + menu and a space's menu: an
     /// empty folder named New Folder at the end of the space's Pinned, or its top with "New folders at the top", open,
     /// for its name to be typed (TabGroupEdits.newFolderIndex, #1649). A collapsed Pinned opens for it. Returns the new
-    /// folder.
+    /// folder. Collect Today uses the same placement, closed around the tabs, with the group name on cards.
     @discardableResult
-    func newFolder(inSpace sid: UUID) -> SidebarItem? {
+    func newFolder(inSpace sid: UUID, cards: Bool = false, open: Bool = true) -> SidebarItem? {
         guard let space = spaces[sid], let pinned = items[space.pinnedContainerID] else { return nil }
-        return createFolder(named: TabGroupEdits.newName(cards: false), in: pinned.id,
-                            index: TabGroupEdits.newFolderIndex(inPinnedOf: pinned.children.count, atTop: settings.newFoldersAtTop))
+        return createFolder(named: TabGroupEdits.newName(cards: cards), in: pinned.id,
+                            index: TabGroupEdits.newFolderIndex(inPinnedOf: pinned.children.count, atTop: settings.newFoldersAtTop),
+                            open: open)
     }
 
     /// Dia's Separate Tabs in a group's menu: what the group holds stays where it is, loose in the group's place and in
@@ -4301,6 +4302,60 @@ extension SidebarStore {
     func tabGroups(in sid: UUID) -> [SidebarItem] {
         guard let space = spaces[sid] else { return [] }
         return children(of: space.todayContainerID).filter(\.isTabGroup)
+    }
+
+    /// The divider and its folder button use the same decision, including when a setting changes under the pointer.
+    func todayOrganizer(_ sid: UUID, modelAvailable: Bool) -> TodayOrganizer {
+        guard let today = spaces[sid]?.todayContainerID else { return .none }
+        return TodayOrganizer.action(standalone: isStandalone(space: sid), tidying: tidyingSpaces.contains(sid),
+                                     tidyEnabled: settings.tidyTabs, modelAvailable: modelAvailable, canTidy: canTidy(sid),
+                                     folderItems: hasTabs(under: today) ? items[today]?.children.count ?? 0 : 0,
+                                     cards: settings.folderCards)
+    }
+
+    /// Pin Today's whole tree in place, keeping splits, selections and group names. Moving one tab at a time would
+    /// repeatedly edit the same lists, dissolve groups and ask Tidy Tab Titles to rename the tabs.
+    func collectToday(_ sid: UUID, modelAvailable: Bool) -> UUID? {
+        guard case .folder(_, let cards) = todayOrganizer(sid, modelAvailable: modelAvailable),
+              let space = spaces[sid], let today = items[space.todayContainerID] else { return nil }
+        var result: UUID?
+        asOneChange {
+            guard let folder = newFolder(inSpace: sid, cards: cards, open: false) else { return }
+            result = folder.id
+            items[today.id]?.children = []
+            items[folder.id]?.children = today.children
+            var headers: [UUID] = [], pending = today.children
+            while let id = pending.popLast() {
+                guard var row = items[id] else { continue }
+                if row.parentID == today.id { row.parentID = folder.id }
+                if var tab = row.tab {
+                    tab.makeCurrentPageHome()
+                    row.data = .tab(tab)
+                } else if row.isFolder {
+                    // Today-only headers and temporary link groups become ordinary pinned folders.
+                    if row.isTabGroup { headers.append(id) }
+                    row.tabGroup = nil
+                    row.linkGroup = nil
+                    row.linkGroupSource = nil
+                }
+                items[id] = row
+                pending.append(contentsOf: row.children)
+            }
+            if !headers.isEmpty {
+                changeFoldersEverywhere { state in
+                    for id in headers {
+                        let open = state.isExpanded(id, tabGroup: true, cards: cards)
+                        state.collapsedTabGroups.remove(id)
+                        state.setExpanded(id, open, tabGroup: false)
+                    }
+                }
+            }
+            if lastTidy?.spaceID == sid { lastTidy = nil }
+            tidiedTabs[sid] = nil
+            peekOpenTabs(in: [folder.id])
+            touch()
+        }
+        return result
     }
 
     /// Whether the divider offers Tidy now (the Apple Intelligence check is the caller's).

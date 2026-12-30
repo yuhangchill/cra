@@ -211,6 +211,7 @@ enum StoreTests {
             { pickedTabsBecomeAGroupOnCards() },
             { newFolderMakesAnEmptyGroupInTodayOnCards() },
             { newFolderGoesToTheEndOfPinned() },
+            { collectTodayInOneFolder() },
             { pinAndUnpinMoveAGroupAcrossTheLine() },
             { duplicateCopiesAGroupBelowIt() },
             { separateTabsLeaveTheTabsInTheGroupsPlace() },
@@ -6809,6 +6810,66 @@ enum StoreTests {
         expect(store.children(of: pinned).first?.id == folder.id && store.item(folder.id)?.title == "New Folder"
                && store.item(folder.id)?.children == [x, y], "and Arc's New Folder puts a folder at the top of Pinned, as on main")
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
+    }
+
+    @MainActor
+    private static func collectTodayInOneFolder() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let old = store.settings
+        defer { store.settings = old }
+        store.settings.folderCards = false
+        store.settings.newFoldersAtTop = false
+        store.settings.tidyTabs = false
+        guard let made = tidyGroup(in: store, space: "Collect"), let space = store.space(made.sid) else {
+            return expect(false, "set up: a group and a loose tab")
+        }
+        let sid = space.id, pinned = space.pinnedContainerID, today = space.todayContainerID
+        let pin = store.createTab(url: "https://example.org/pin", in: sid, pinned: true, select: false)
+        let a = store.createTab(url: "https://example.org/left", title: "Left", in: sid, select: false)
+        let b = store.createTab(url: "https://example.org/right", in: sid, select: false)
+        guard let split = store.createSplit(with: [a.id, b.id]) else { return expect(false, "set up: a split") }
+        store.selectTab(made.loose)
+        store.togglePinnedCollapsed(sid)
+        let other = store.createSpace(title: "Untouched", emoji: "🌿")
+        let elsewhere = store.createTab(url: "https://example.org/elsewhere", in: other.id)
+        let rows = store.children(of: today).map(\.id), tabs = store.tabs(under: today).map(\.id)
+        let archive = store.archive, revision = store.revision
+        var titleRequests: [UUID] = []
+        store.tabPinned = { titleRequests.append($0) }
+        guard let id = store.collectToday(sid, modelAvailable: true), let folder = store.item(id) else {
+            return expect(false, "with Tidy off the folder works even on a Mac with a model")
+        }
+        expect(store.revision == revision + 1 && store.archive == archive, "one change and nothing archived")
+        expect(store.children(of: pinned).map(\.id) == [pin.id, id] && store.children(of: today).isEmpty,
+               "all of Today follows the existing pin in one folder")
+        expect(folder.title == "New Folder" && !store.isExpanded(id) && !store.isPinnedCollapsed(sid),
+               "the folder is closed but its name is in sight, even in a collapsed Pinned")
+        expect(store.peekedTabs(in: id).map(\.id) == [made.loose], "the open tab stays in sight under the closed folder")
+        expect(folder.children == rows && store.tabs(under: id).map(\.id) == tabs && tabs.allSatisfy { store.isPinned($0) },
+               "the original tabs and their order survive")
+        expect(store.item(made.group)?.isTabGroup == false && store.item(made.group)?.title == "Reading"
+               && store.item(made.group)?.children == made.inside && store.isExpanded(made.group),
+               "a Today header becomes an ordinary folder with the same tabs")
+        expect(store.item(split.id)?.children == [a.id, b.id] && store.item(a.id)?.tab?.homeTitle == "Left",
+               "the split stays together and its pages become pinned homes")
+        expect(titleRequests.isEmpty && !store.undoTidy(), "no AI title work or stale header undo")
+        expect(store.selectedTabID(in: sid) == made.loose && store.selectedTabID == elsewhere.id
+               && store.item(elsewhere.id)?.parentID == other.todayContainerID, "both spaces keep their selections")
+        expect(store.collectToday(sid, modelAvailable: false) == nil && store.revision == revision + 1,
+               "a repeated click cannot make an empty folder")
+
+        store.settings.folderCards = true
+        store.settings.newFoldersAtTop = true
+        store.settings.tidyTabs = true
+        let last = store.createTab(url: "https://example.org/last", in: sid, select: false)
+        expect(store.collectToday(sid, modelAvailable: true) == nil, "enabled Tidy keeps its threshold")
+        store.setTidying(sid, true)
+        expect(store.collectToday(sid, modelAvailable: false) == nil, "a pending run cannot race a move")
+        store.setTidying(sid, false)
+        guard let next = store.collectToday(sid, modelAvailable: false) else { return expect(false, "the model is unavailable") }
+        expect(store.children(of: pinned).first?.id == next && store.item(next)?.title == "New Group"
+               && store.item(next)?.children == [last.id], "one tab works on cards, honoring New folders at the top")
+        expect(store.integrityProblems().isEmpty, "collecting Today leaves a sound tree")
     }
 
     // promise: #1649

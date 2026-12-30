@@ -4588,21 +4588,15 @@ struct ClipboardPaste: Equatable {
     }
 }
 
-/// Tidy on the divider: off, offered (shown on hover), or sorting (shown, squiggling).
-enum DividerTidy: Equatable {
-    case none, offered, running
-}
-
-/// The line between pinned and Today; "Clear" shows while the pointer is over the sidebar, and always on a Library ▸
-/// Spaces card, and "Tidy" before it once Tidy Tabs can sort Today, on a card only while it sorts
-/// (TodayClear.buttonShown; Arc 1.171: UnpinnedSectionHeaderCellView with SidebarTidyButton, a SquiggleDivider while it
-/// works).
+/// The line between Pinned and Today. With Tidy off or unavailable, a folder button sits beside Clear.
+/// A Library ▸ Spaces card keeps Clear alone unless Tidy is running.
 final class DividerRowView: SidebarRowView {
     fileprivate static let lineThickness: CGFloat = 1
     private let line = NSView()
     /// Made the first time Clear shows, then kept and only faded in and out: the pager keeps a list per space, and each
     /// one's line made and dropped a button every time the pointer came into the sidebar or left it.
     private var clearButton: ClearButton?
+    private var folderButton: SidebarGlyphButton?
     /// Clear's reveal, as Arc's (#1748): the line cut short at once and the word fading in over it; on the way out the
     /// word fades first and only then does the line grow back.
     private var clearReveal = SidebarHoverReveal()
@@ -4613,7 +4607,7 @@ final class DividerRowView: SidebarRowView {
     private var tidyReveal = SidebarHoverReveal()
     private let squiggle = SquiggleLayer()
     private var hasToday = false
-    private var tidy = DividerTidy.none
+    private var organizer = TodayOrganizer.none
 
     override init(key: SpaceListView.RowKey, list: SpaceListView, colors: SidebarColors) {
         super.init(key: key, list: list, colors: colors)
@@ -4631,14 +4625,46 @@ final class DividerRowView: SidebarRowView {
     }
     override func mouseDown(with event: NSEvent) { super.mouseDown(with: event) }
 
-    func apply(hasToday: Bool, tidy: DividerTidy) {
-        let wasRunning = self.tidy == .running
+    func apply(hasToday: Bool, organizer: TodayOrganizer) {
+        let wasRunning = self.organizer == .running
+        let changed = self.organizer != organizer
         self.hasToday = hasToday
-        self.tidy = tidy
-        if (tidy == .running) != wasRunning {
-            squiggle.setRunning(tidy == .running, animated: window != nil)
+        self.organizer = organizer
+        if (organizer == .running) != wasRunning {
+            squiggle.setRunning(organizer == .running, animated: window != nil)
         }
+        if changed, folderButton != nil { updateFolderButton() }
         refresh()
+    }
+
+    /// Like Clear, built on first hover. If the model becomes unavailable, replace the broom immediately
+    /// so its fade cannot cover the new button.
+    private func updateFolderButton() {
+        guard case .folder(let count, let cards) = organizer, let list, list.showsNewTab else {
+            folderButton?.removeFromSuperview()
+            folderButton = nil
+            return
+        }
+        let help = cards ? L10n.plural("New Group with %lld Items", one: "New Group with %lld Item", count)
+                         : L10n.plural("New Folder with %lld Items", one: "New Folder with %lld Item", count)
+        if let folderButton {
+            folderButton.setHelp(help)
+        } else {
+            tidyButton?.removeFromSuperview()
+            tidyButton = nil
+            tidyReveal = SidebarHoverReveal()
+            let b = SidebarGlyphButton(symbol: "folder.badge.plus", size: 24, height: 18, iconSize: 12,
+                                       help: help, colors: colors) { [weak list] in
+                guard let list, let id = list.store.collectToday(list.spaceID, modelAvailable: TidyTabsService.shared.modelAvailable)
+                else { return }
+                list.ui.clearPicks()
+                list.ui.renamingID = id
+            }
+            b.alphaValue = clearReveal.buttonsOpaque ? 1 : 0
+            addSubview(b)
+            folderButton = b
+        }
+        folderButton?.exposeAsButton(help)
     }
 
     override func setColors(_ c: SidebarColors) {
@@ -4684,7 +4710,8 @@ final class DividerRowView: SidebarRowView {
         line.alphaValue = hasToday && !squiggle.isShowing ? 1 : 0
         let inSidebar = list?.ui.pointerInSidebar == true, onCard = list?.showsNewTab == false
         let show = TodayClear.buttonShown(todayHasRows: hasToday, pointerInSidebar: inSidebar, pointerOnLine: isHovered,
-                                          tidying: tidy == .running, onSpacesCard: onCard)
+                                          tidying: organizer == .running, onSpacesCard: onCard)
+        if show, !onCard, folderButton == nil, case .folder = organizer { updateFolderButton() }
         if show, clearButton == nil, let list {
             let b = ClearButton(colors: colors) { [weak list] in
                 guard let list else { return }
@@ -4696,13 +4723,16 @@ final class DividerRowView: SidebarRowView {
         }
         if let b = clearButton, show != clearReveal.buttonsOpaque {
             clearReveal.show(show)
+            if let folderButton {
+                fadeKept(folderButton, in: show, stillShown: { [weak self] in self?.clearReveal.buttonsOpaque == true })
+            }
             fadeKept(b, in: show, stillShown: { [weak self] in self?.clearReveal.buttonsOpaque == true }, beforeShow: { b.readKeys() },
                      gone: { [weak self] in self?.clearReveal.fadedOut() })
         }
         // A Spaces card shows Clear whenever its Today has tabs, and Tidy only while it sorts (Arc).
-        let showTidy = tidy != .none && TodayClear.buttonShown(todayHasRows: hasToday, pointerInSidebar: inSidebar,
-                                                               pointerOnLine: isHovered, tidying: tidy == .running,
-                                                               onSpacesCard: onCard, forTidy: true)
+        let showTidy = (organizer == .tidy || organizer == .running)
+            && TodayClear.buttonShown(todayHasRows: hasToday, pointerInSidebar: inSidebar, pointerOnLine: isHovered,
+                                      tidying: organizer == .running, onSpacesCard: onCard, forTidy: true)
         if showTidy, tidyButton == nil, let list {
             let b = TidyButton(colors: colors) { [weak list] in
                 guard let list else { return }
@@ -4714,7 +4744,7 @@ final class DividerRowView: SidebarRowView {
         }
         if let b = tidyButton {
             // Its state follows Tidy Tabs while the button is kept: sweeping only while it works and shows.
-            b.setSweeping(showTidy && tidy == .running)
+            b.setSweeping(showTidy && organizer == .running)
             if showTidy != tidyReveal.buttonsOpaque {
                 tidyReveal.show(showTidy)
                 fadeKept(b, in: showTidy, stillShown: { [weak self] in self?.tidyReveal.buttonsOpaque == true },
@@ -4722,6 +4752,9 @@ final class DividerRowView: SidebarRowView {
             }
         }
         clearButton?.colors = colors
+        folderButton?.colors = colors
+        folderButton?.tint = colors.todayClear
+        folderButton?.hoverTint = colors.textPrimary
         tidyButton?.colors = colors
         needsLayout = true
     }
@@ -4759,7 +4792,13 @@ final class DividerRowView: SidebarRowView {
             clear.frame = backingAlignedRect(NSRect(x: bounds.width - 16 - s.width, y: (bounds.height - s.height) / 2, width: s.width,
                                                     height: s.height), options: .alignAllEdgesNearest)
             right = clear.leadingInkX - 10
-            if let tidy = tidyButton, tidyReveal.covered {
+            if let folder = folderButton {
+                folder.frame = backingAlignedRect(NSRect(x: clear.leadingInkX - 6 - folder.size.width,
+                                                         y: (bounds.height - folder.size.height) / 2,
+                                                         width: folder.size.width, height: folder.size.height),
+                                                  options: .alignAllEdgesNearest)
+                right = folder.frame.minX - 6
+            } else if let tidy = tidyButton, tidyReveal.covered {
                 // Arc 1.171: the line ends 9.5 pt before the broom.
                 let t = tidy.fittingSize
                 tidy.frame = backingAlignedRect(NSRect(x: clear.leadingInkX - TidyButton.separatorGap - t.width,

@@ -1,0 +1,40 @@
+# On a Mac without a model the folder beside Clear takes the whole space's Today, even below six tabs.
+env CRA_TIDY_FAKE_MODEL=off
+budget rss=900 stalls50=30
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"tidyTabs":true,"folderCards":false,"newFoldersAtTop":false}
+cra://debug?windowSize=1200x800
+cra://open?url=${PAGE}?n=first
+expect-log loaded 127\.0\.0\.1
+cra://open?url=${PAGE}?n=second
+until-log cra://debug?todayOrder=before today order before: \S+n=second \| \S+n=first$
+until-log cra://debug?sidebarHover=1 cra://debug?glyphs=DividerRowView Cra glyphs DividerRowView: folder\.badge\.plus "New Folder with 2 Items"$
+cra://debug?todayClear=both
+expect-log today clear both: sidebar=shown
+cra://debug?glyphs=DividerRowView&click=1
+until-log cra://debug?renameSelection=made rename selection made: ink at 20 %
+cra://debug?todayOrder=folder&section=pinned
+expect-log today order folder: New Folder\{\S+n=second , \S+n=first\}$
+cra://debug?selectedTab=collected
+expect-log selected tab collected: \S+n=second$
+cra://debug?todayClear=empty
+expect-log today clear empty: sidebar=no line
+
+# The first character replaces the entire selected name. Return commits it.
+cra://debug?key=Q,12,0
+cra://debug?key=x,7,0
+cra://debug?key=%0D,36,0
+expect-log folder rename: new name, 2 characters
+cra://debug?todayOrder=renamed&section=pinned
+expect-log today order renamed: Qx\{\S+n=second , \S+n=first\}$
+
+# With one new tab the tooltip updates. Clicking into the page keeps the default name.
+cra://open?url=${PAGE}?n=third
+until-log cra://debug?sidebarHover=1 cra://debug?glyphs=DividerRowView Cra glyphs DividerRowView: folder\.badge\.plus "New Folder with 1 Item"$
+cra://debug?glyphs=DividerRowView&click=1
+until-log cra://debug?renameSelection=again rename selection again: ink at 20 %
+cra://debug?clickAt=650,400
+expect-log folder rename: name unchanged
+cra://debug?todayOrder=kept&section=pinned
+expect-log today order kept: Qx\{\S+n=second , \S+n=first\} \| New Folder\{\S+n=third\}$
+reject-log Tidy Tabs: completed
+cra://debug?checkStore=1

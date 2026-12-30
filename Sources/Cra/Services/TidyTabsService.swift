@@ -170,11 +170,6 @@ extension TidyTabsService {
         NSWorkspace.shared.open(Self.systemSettingsURL)
     }
 
-    /// Whether the divider may show Tidy for this space now.
-    func offers(_ sid: UUID, store: SidebarStore) -> Bool {
-        modelAvailable && store.settings.tidyTabs && store.canTidy(sid)
-    }
-
     /// The retained provider task completes after its outcome has scheduled/applied the minimum
     /// animation. The service also owns any remaining delay; settings and lifecycle cancellation
     /// invalidate both without waiting for an uncooperative provider.

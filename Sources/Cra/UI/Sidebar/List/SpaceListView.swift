@@ -34,7 +34,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         case liveStatus(LiveStatusModel)
         case instantLinks(InstantLinksRowModel)
         case placeholder(active: Bool)
-        case divider(hasToday: Bool, tidy: DividerTidy)
+        case divider(hasToday: Bool, organizer: TodayOrganizer)
         case groupHeader(GroupHeaderRowModel)
         case newTab(active: Bool, glassOpacity: CGFloat?)
     }
@@ -943,9 +943,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         let pinnedCount = out.count
         let todayKids = store.item(space.todayContainerID)?.children ?? []
         out.reserveCapacity(out.count + todayKids.count + 4)
-        let tidy: DividerTidy = blank ? .none : store.tidyingSpaces.contains(spaceID) ? .running
-            : TidyTabsService.shared.offers(spaceID, store: store) ? .offered : .none
-        out.append(Row(key: .divider, content: .divider(hasToday: !todayKids.isEmpty && !blank, tidy: tidy)))
+        let organizer = store.todayOrganizer(spaceID, modelAvailable: TidyTabsService.shared.modelAvailable)
+        out.append(Row(key: .divider, content: .divider(hasToday: !todayKids.isEmpty && !blank, organizer: organizer)))
         let newTab = Content.newTab(active: placeholder, glassOpacity: placeholder ? glassOpacity : nil)
         let atTop = store.settings.newTabButtonAtTop
         if atTop && showsNewTab { out.append(Row(key: .newTab, content: newTab)) }
@@ -1208,7 +1207,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         case .liveStatus(let m): (v as? LiveStatusRowView)?.apply(m)
         case .instantLinks(let m): (v as? InstantLinksRowView)?.apply(m)
         case .placeholder(let active): (v as? PinPlaceholderRowView)?.apply(active: active)
-        case .divider(let hasToday, let tidy): (v as? DividerRowView)?.apply(hasToday: hasToday, tidy: tidy)
+        case .divider(let hasToday, let organizer): (v as? DividerRowView)?.apply(hasToday: hasToday, organizer: organizer)
         case .groupHeader(let m): (v as? GroupHeaderRowView)?.apply(m)
         case .newTab(let active, let opacity): (v as? NewTabRowView)?.apply(active: active, glassOpacity: opacity)
         }
