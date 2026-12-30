@@ -285,8 +285,13 @@ extension ExtensionStore {
         // Imported again: the store may take it now (#491).
         var refusals = loadRefusals()
         if refusals.forget(folder: ext.id) { saveRefusals(refusals) }
+        try addProfiles(profiles, to: ext.id, existed: existed)
+    }
+
+    /// An internal copy can use the installed folder without replacing another profile’s code.
+    nonisolated static func addProfiles(_ profiles: Set<String>?, to folder: String, existed: Bool) throws {
         var scopes = loadProfiles()
-        scopes.add(folder: ext.id, profiles: profiles, folderExisted: existed)
+        scopes.add(folder: folder, profiles: profiles, folderExisted: existed)
         try saveProfiles(scopes)
     }
 

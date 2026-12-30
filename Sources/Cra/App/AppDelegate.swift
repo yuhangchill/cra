@@ -497,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         startUpPages = ExtensionStartUpPages(launchedAt: launchedAt, hasNewExtension: hasNewExtension)
         ProfileLoads.add { [weak self] path in
+            if let self, let id = self.store.profileID(path: path) { applyInitialChoices(store: self.store, id: id) }
             self?.startUpPages?.profileLoaded((path as NSString).lastPathComponent, at: Date())
         }
         DownloadDestinations.install(store: store)

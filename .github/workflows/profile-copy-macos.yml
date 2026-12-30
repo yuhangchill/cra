@@ -8,24 +8,96 @@ concurrency:
   group: profile-copy-fork-only
   cancel-in-progress: true
 jobs:
-  mac:
+  mac27:
+    name: macOS 27 · profile, dialogs and desktop
     if: github.repository == 'yuhangchill/cra'
     runs-on: xcode-27
-    name: Profile selection · macOS 27
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
-      - name: Check the fork's toolchain and baseline
+          fetch-depth: 6
+      - name: Require macOS 27
+        id: os
         run: |
           sw_vers
           test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+          xcodebuild -version
+      - name: Swift and lint
+        run: |
           swift --version
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
+      - name: Render the native sheets in both appearances
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets" scripts/test-dialogs.sh
+      - name: Save the synthetic profile captures
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Profile-sheets-macOS-27
+          path: |
+            ${{ runner.temp }}/sheets/duplicate-*.png
+            ${{ runner.temp }}/sheets/extensions-*.png
+          retention-days: 10
+          if-no-files-found: error
+      - name: Store and Chromium importers with synthetic databases
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: scripts/test-store.sh
+      - name: Compile Cra without running a browser
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: |
+          scripts/fetch-sparkle.sh
+          swift build --target Cra -c debug --disable-index-store
+      - name: Upstream tests and coverage
+        run: |
+          scripts/coverage.py --base 5207fb7604400b385d4fe44f7a7dbc7115b83647
+  mac15:
+    name: macOS 15 · profile, dialogs and desktop
+    needs: mac27
+    if: ${{ !cancelled() && github.repository == 'yuhangchill/cra' }}
+    runs-on: macos-15
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - name: Require macOS 15
+        id: os
+        run: |
+          sw_vers
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Swift and lint
+        run: |
+          swift --version
+          python3 -I scripts/lint.py
+          python3 -I scripts/l10n.py check
+      - name: Render the native sheets in both appearances
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets" scripts/test-dialogs.sh
+      - name: Save the synthetic profile captures
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Profile-sheets-macOS-15
+          path: |
+            ${{ runner.temp }}/sheets/duplicate-*.png
+            ${{ runner.temp }}/sheets/extensions-*.png
+          retention-days: 10
+          if-no-files-found: error
+      - name: Store and Chromium importers with synthetic databases
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: scripts/test-store.sh
+      - name: Compile Cra without running a browser
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: |
+          scripts/fetch-sparkle.sh
+          swift build --target Cra -c debug --disable-index-store
       - name: Profile copy, sharing and import decisions with synthetic data
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: |
           set -eu
           subset="$RUNNER_TEMP/ProfileTests"

@@ -21,6 +21,7 @@ enum DialogTests {
         expect(secondaryHover.redComponent == 1 && secondaryHover.greenComponent == 1 && secondaryHover.blueComponent == 1,
                "secondary buttons brighten on hover")
         if let directory = ProcessInfo.processInfo.environment["CRA_DIALOG_SNAPSHOTS"] { try snapshots(in: directory) }
+        try checkProfileCopySheets()
         checkEaselDeletion()
         checkArchiveClearing()
         checkLocalizedButtonRow()
@@ -634,6 +635,51 @@ enum DialogTests {
             guard let png = bitmap.representation(using: .png, properties: [:]) else { fatalError("Dialog PNG missing") }
             try png.write(to: folder.appendingPathComponent(name + ".png"))
             window.close()
+        }
+    }
+
+    @MainActor
+    private static func checkProfileCopySheets() throws {
+        let directory = ProcessInfo.processInfo.environment["CRA_DIALOG_SNAPSHOTS"]
+        func list(_ count: Int) -> ProfileExtensionList {
+            let names = ["Reader", "Color Picker", "Page Ruler"]
+            let rows = (0..<count).map { index in
+                ProfileExtensionList.Item(id: "extension-\(index)", name: index < 3 ? names[index] : "Reader \(index)",
+                                          kind: ProfileExtensionList.Kind.allCases[index % 3])
+            }
+            return ProfileExtensionList(candidates: rows, pinned: [])
+        }
+        func render<V: View>(_ content: V, name: String) throws -> NSSize {
+            let host = NSHostingView(rootView: content)
+            let panel = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize),
+                                 styleMask: .borderless, backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            defer { panel.close() }
+            panel.contentView = host
+            panel.orderBack(nil)
+            panel.setContentSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            if let directory {
+                guard let png = bitmap(of: host).representation(using: .png, properties: [:]) else { fatalError("Profile PNG missing") }
+                try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+            }
+            return host.bounds.size
+        }
+        let request = ProfileCopyRequest(source: nil, name: "Studio", review: list(3), hasContainers: true)
+        for dark in [true, false] {
+            let mode = dark ? "dark" : "light"
+            let copy = ProfileCopySheet(request: request, taken: ["Studio"], available: true) { _, _ in }
+            let size = try render(copy.environment(\.colorScheme, dark ? .dark : .light), name: "duplicate-" + mode)
+            expect(size.width == 496 && size.height < 600, "the copy options fit the profile dialog")
+            var heights: [CGFloat] = []
+            for count in [3, 30, 300] {
+                let choices = list(count)
+                let picker = ProfileExtensionPicker(list: choices, initial: choices.defaults, palette: DialogPalette(dark: dark)) { _ in }
+                let measured = try render(picker, name: "extensions-\(count)-" + mode)
+                expect(measured.width == 420 && measured.height < 600, "the chooser stays within the sheet")
+                heights.append(measured.height)
+            }
+            expect(heights[0] < heights[1] && heights[1] == heights[2], "short lists fit and longer ones scroll")
         }
     }
 
