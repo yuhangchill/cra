@@ -39,7 +39,8 @@ struct SearchEnginePicker: View {
 
     private func reload() {
         let path = store.profilePath(profile: profileID)
-        let current = SearchEngines.shared.defaultEngine(profilePath: path, legacy: store.settings.searchEngine)
+        let current = (profileID.flatMap(pendingChoices)?.search).map { ChromiumSearchEngine($0) }
+            ?? SearchEngines.shared.defaultEngine(profilePath: path, legacy: store.settings.searchEngine)
         // A profile that never loaded has no list of its own yet: Default's built-in engines are the same ones.
         var list = SearchEngines.shared.keywords(profilePath: path).filter(\.isBuiltIn)
         if list.isEmpty { list = SearchEngines.shared.keywords(profilePath: nil).filter(\.isBuiltIn) }
@@ -54,8 +55,8 @@ struct SearchEnginePicker: View {
             return askToTurnOff(blocker, for: engine)
         }
         selected = keyword
-        reload()
         onPick()
+        reload()
     }
 
     /// An extension sets the profile's engine, so the pick needs it off, as Chrome's settings page offers (#1987).
@@ -75,8 +76,8 @@ struct SearchEnginePicker: View {
             if response == .alertFirstButtonReturn {
                 SearchEngines.shared.turnOff(blocker, andPick: engine, profileID: profileID, store: store)
             }
-            reload()
             onPick()
+            reload()
         }
     }
 

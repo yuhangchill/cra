@@ -129,7 +129,16 @@ struct ProfilesPane: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsCard {
                 SettingsCardRow { Text(L10n.tr("Search engine")).font(.system(size: 13)) } trailing: {
-                    SearchEnginePicker(store: store, profileID: profileID) { enginePicks += 1 }
+                    SearchEnginePicker(store: store, profileID: profileID) {
+                        // A later pick wins even before the copy's first page has loaded.
+                        if let id = profileID, let choices = pendingChoices(id), choices.search != nil {
+                            let updated = InitialProfileChoices(languages: choices.languages, spelling: choices.spelling, search: nil)
+                            if let data = try? JSONEncoder().encode(updated) {
+                                UserDefaults.standard.set(data, forKey: InitialProfileChoices.key(id))
+                            }
+                        }
+                        enginePicks += 1
+                    }
                 }
                 // Not in Arc: the profile's spaces that search an engine of their own (#2481).
                 SpaceEngineRows(store: store, profileID: profileID, picks: enginePicks)
@@ -459,7 +468,7 @@ private struct ExtensionReview: View {
     }
 }
 
-private func pendingChoices(_ id: UUID) -> InitialProfileChoices? {
+func pendingChoices(_ id: UUID) -> InitialProfileChoices? {
     guard let data = UserDefaults.standard.data(forKey: InitialProfileChoices.key(id)) else { return nil }
     return try? JSONDecoder().decode(InitialProfileChoices.self, from: data)
 }
