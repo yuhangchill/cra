@@ -13,6 +13,7 @@ struct ProfilesPane: View {
     @Environment(SidebarStore.self) private var store
     /// The profile on the right; nil is Default.
     @State private var selected: UUID?
+    @State private var copyRequest: ProfileCopyRequest?
     /// Bumped when the spell check switch writes Chromium's pref, so the row reads it again (#715).
     @State private var spellCheckChanges = 0
     /// Bumped when the search engine menu writes Chromium's pref, so the lines under it are read again (#2481).
@@ -36,6 +37,13 @@ struct ProfilesPane: View {
         .padding(.horizontal, SettingsMetrics.paneInset)
         .padding(.top, SettingsMetrics.paneTop)
         .padding(.bottom, SettingsMetrics.paneBottom)
+        .sheet(item: $copyRequest) { request in
+            ProfileCopySheet(request: request, taken: [store.profileName(nil)] + store.profiles.map(\.name),
+                             available: request.source == nil || store.profile(request.source) != nil) { name, options in
+                if let name { makeCopy(request, name: name, options: options) }
+                copyRequest = nil
+            }
+        }
     }
 
     // MARK: List
@@ -64,6 +72,9 @@ struct ProfilesPane: View {
                 barDivider
                 // Arc renames every profile, its default one too (#666).
                 barButton("rectangle.and.pencil.and.ellipsis", help: L10n.tr("Rename “\(name)”…")) { rename(current) }
+                barDivider
+                barButton("plus.square.on.square", help: L10n.tr("Duplicate Profile…")) { duplicate(current) }
+                    .accessibilityLabel(L10n.tr("Duplicate Profile…"))
                 Spacer(minLength: 0)
             }
             .frame(height: 33)
@@ -179,6 +190,9 @@ struct ProfilesPane: View {
             }
             .padding(.top, 9)
 
+            if let profile = store.profile(profileID) {
+                ExtensionReview(profile: profile, actions: actions, hasSpace: !store.spaces(usingProfile: profile.id).isEmpty)
+            }
             SettingsHeader("Your Data and Settings").padding(.top, 14)
             SettingsCard {
                 ForEach(Array(Self.dataPages.enumerated()), id: \.offset) { i, page in
@@ -276,7 +290,7 @@ struct ProfilesPane: View {
     }
 
     private func languageRow(profileID: UUID?) -> some View {
-        let summary = BrowserLanguages.summary(languages(profileID: profileID))
+        let summary = BrowserLanguages.summary(profileID.flatMap(pendingChoices)?.languages ?? languages(profileID: profileID))
         let hasSpace = !store.spaces(usingProfile: profileID).isEmpty
         return SettingsCardRow {
             VStack(alignment: .leading, spacing: 2) {
@@ -299,7 +313,7 @@ struct ProfilesPane: View {
         let hasSpace = !store.spaces(usingProfile: profileID).isEmpty
         _ = spellCheckChanges
         let on = Binding<Bool>(
-            get: { SpellCheckSetting.isOn(profilePath: path) },
+            get: { profileID.flatMap(pendingChoices)?.spelling ?? SpellCheckSetting.isOn(profilePath: path) },
             set: { SpellCheckSetting.set($0, profilePath: path); spellCheckChanges += 1 })
         return SettingsCardRow {
             VStack(alignment: .leading, spacing: 2) {
@@ -326,6 +340,50 @@ struct ProfilesPane: View {
             .flatMap(BrowserLanguages.codes(preferencesFile:)) ?? []
     }
 
+    private func initialChoices(_ id: UUID?) -> InitialProfileChoices {
+        if let id, let pending = pendingChoices(id) { return pending }
+        let path = store.profilePath(profile: id)
+        // A search URL can contain a private session link. Carry only a known provider's identity.
+        let keyword = SearchEngines.shared.defaultEngine(profilePath: path, legacy: store.settings.searchEngine).keyword
+        let provider = SearchEngine.allCases.first { ChromiumSearchEngine($0).keyword == keyword }
+        return InitialProfileChoices(languages: languages(profileID: id), spelling: SpellCheckSetting.isOn(profilePath: path),
+                                     search: provider)
+    }
+
+    private func duplicate(_ source: UUID?) {
+        guard source == nil || store.profile(source) != nil else { return }
+        let folder = store.profile(source)?.directoryName ?? "Default"
+        let extensions = ExtensionStore.shared
+        let candidates = extensions.entries(inProfile: folder).filter {
+            $0.managedByChrome && $0.fromWebStore && !extensions.shares.isShared($0.extensionID)
+        }
+        let review = ProfileExtensionList(candidates: candidates.map { .init(id: $0.extensionID, name: $0.name) },
+                                          pinned: extensions.pinnedIDs(inProfile: folder))
+        copyRequest = ProfileCopyRequest(source: source, name: store.profileName(source), review: review,
+                                         hasContainers: store.tabContainers.contains { $0.profileID == source })
+    }
+
+    private func makeCopy(_ request: ProfileCopyRequest, name: String, options: ProfileCopyOptions) {
+        let source = request.source
+        guard source == nil || store.profile(source) != nil else { return }
+        let folder = store.profile(source)?.directoryName ?? "Default"
+        let choices = initialChoices(source)
+        guard let profile = store.duplicateProfile(source, name: name, options: options) else { return }
+        if let data = try? JSONEncoder().encode(choices) {
+            UserDefaults.standard.set(data, forKey: InitialProfileChoices.key(profile.id))
+            applyInitialChoices(store: store, id: profile.id)
+        }
+        if options.extensions, !request.review.items.isEmpty, let data = try? JSONEncoder().encode(request.review) {
+            UserDefaults.standard.set(data, forKey: ProfileExtensionList.key(profile.id))
+            ExtensionStore.shared.seedPinned(request.review.pins, inProfile: profile.directoryName)
+        }
+        if options.history {
+            let target = ImportHistorySource(folder: folder, profile: profile.id)
+            store.importTypedHistory(userData: AppPaths.chromiumCache, sources: [target])
+        }
+        selected = profile.id
+    }
+
     private func rename(_ id: UUID?) {
         guard let window = AppDialog.parentWindow else { return }
         let dialog = AppDialog(title: L10n.tr("Rename your Profile"),
@@ -346,5 +404,77 @@ struct ProfilesPane: View {
         dialog.present(over: window) { response in
             if response == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
         }
+    }
+}
+
+/// Keep the Web Store's own installation and permission review in the destination profile.
+private struct ExtensionReview: View {
+    let profile: BrowserProfile
+    let actions: SettingsActions
+    let hasSpace: Bool
+    @State private var dismissed = false
+
+    var body: some View {
+        let key = ProfileExtensionList.key(profile.id)
+        if !dismissed, let data = UserDefaults.standard.data(forKey: key),
+           let list = try? JSONDecoder().decode(ProfileExtensionList.self, from: data) {
+            let store = ExtensionStore.shared
+            let installed = store.entries.filter {
+                $0.isInstalled(inProfile: profile.directoryName) || store.shares.isShared($0.extensionID)
+            }
+            let missing = list.remaining(installed: Set(installed.map(\.extensionID)))
+            SettingsCard {
+                SettingsCardRow {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.tr("Extensions to reinstall")).font(.system(size: Design.TypeSize.body))
+                        Text(hint(finished: missing.isEmpty))
+                            .font(.system(size: Design.TypeSize.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                } trailing: {
+                    Button(L10n.tr("Dismiss")) {
+                        UserDefaults.standard.removeObject(forKey: key)
+                        dismissed = true
+                    }
+                }
+                ForEach(missing) { item in
+                    SettingsCardDivider()
+                    SettingsCardRow {
+                        Text(verbatim: item.name).lineLimit(1).font(.system(size: Design.TypeSize.body))
+                    } trailing: {
+                        Button(L10n.tr("View in Store…")) {
+                            if let url = item.storeURL { actions.openProfilePage(url, profile.id) }
+                        }
+                        .disabled(!hasSpace)
+                    }
+                }
+            }
+            .padding(.top, 9)
+        }
+    }
+
+    private func hint(finished: Bool) -> String {
+        if finished { return L10n.tr("No extensions left to review.") }
+        if !hasSpace { return L10n.tr("Set this Profile on a Space first.") }
+        return L10n.tr("Review each extension in the Chrome Web Store. Its private data stays behind.")
+    }
+}
+
+private func pendingChoices(_ id: UUID) -> InitialProfileChoices? {
+    guard let data = UserDefaults.standard.data(forKey: InitialProfileChoices.key(id)) else { return nil }
+    return try? JSONDecoder().decode(InitialProfileChoices.self, from: data)
+}
+
+@MainActor
+func applyInitialChoices(store: SidebarStore, id: UUID) {
+    guard let choices = pendingChoices(id), let path = store.profilePath(profile: id),
+          CraEngineRuntime.loadState(ofProfile: path) == 2 else { return }
+    // Consume once, including when a managed preference refuses a write.
+    UserDefaults.standard.removeObject(forKey: InitialProfileChoices.key(id))
+    if let json = choices.selectedLanguages {
+        _ = CraEngineRuntime.setPreference("intl.selected_languages", json: json, forProfile: path)
+    }
+    SpellCheckSetting.set(choices.spelling, profilePath: path)
+    if let provider = choices.search {
+        SearchEngines.shared.setDefault(ChromiumSearchEngine(provider), profilePath: path)
     }
 }
