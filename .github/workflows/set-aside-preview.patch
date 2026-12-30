@@ -1,0 +1,362 @@
+diff --git a/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift b/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift
+index a776db8..9e216d8 100644
+--- a/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift
++++ b/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift
+@@ -111,6 +111,7 @@ extension SettingsIndex {
+         SettingsEntry(tab: .tabs, page: .previews, section: "", title: "Show Previews", detail: "", marked: true),
+         SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Reuse existing tabs", detail: "A link or address already open in this Space switches to its tab.", marked: true),
+         SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Create Today headers manually", detail: "Right-click selected Today tabs ▸ New Header names a group.", marked: true),
++        SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Set tabs aside for later", detail: "When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder.", marked: true),
+         SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Share Favorites across Spaces", detail: "Spaces on the same profile share their Favorites.", marked: true),
+         SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Open pinned tabs in Today", detail: "Clicking a pinned tab opens its saved page in a new Today tab. The pin stays unchanged.", marked: true),
+         SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Show a toast when tabs are archived", detail: "A toast says how many tabs were archived.", marked: true),
+diff --git a/Packages/CraCore/Sources/CraCore/Sharing.swift b/Packages/CraCore/Sources/CraCore/Sharing.swift
+index 7eae15f..dd052a0 100644
+--- a/Packages/CraCore/Sources/CraCore/Sharing.swift
++++ b/Packages/CraCore/Sources/CraCore/Sharing.swift
+@@ -184,7 +184,7 @@ public struct UsageStats: Codable, Equatable, Sendable {
+         "boostsEnabled", "calendarHoverPreview", "commandBarCurrentSpaceOnly", "calendarMeetingLink", "calendarTimeToNextMeeting", "chatGPTInCommandBar", "chromeEngine",
+         "crashReports", "defaultLinkDestination", "edgeToEdgeContent", "editAddressInPlace", "favoriteLogoOutline", "favoritePreviews", "fingerprintingProtection", "fiveSecondPreviews",
+         "folderPreviews", "followSidebarOrderOnClose", "sidebarCloseDirection", "fullscreenVideosOwnSpace", "hapticFeedbackOnReorder", "hapticFeedbackOnSpaceSwipe", "httpsOnly", "instantLinks", "keepInMenuBar", "littleWindowArchiveAfter",
+-        "littleWindowOnOptionCommandClick", "notifyMe", "notionCalendarPreviews", "outlookCalendarPreviews", "outlookMailPreviews", "littleWindowShortcutEverywhere", "liveCalendar", "manualTabHeaders", "mediaLibraryEnabled", "newTabButtonAtTop", "newTabsAtTop",
++        "littleWindowOnOptionCommandClick", "notifyMe", "notionCalendarPreviews", "outlookCalendarPreviews", "outlookMailPreviews", "littleWindowShortcutEverywhere", "liveCalendar", "manualTabHeaders", "setTabsAside", "mediaLibraryEnabled", "newTabButtonAtTop", "newTabsAtTop",
+         "openLinksInForeground", "pageTopWindowDrag", "disableSidebarEmptyWindowDrag", "peekExpandInSourceTab", "peekInEveryTab", "peekLinksToOtherSites", "peekOnShiftClick",
+         "perfRecording", "powerSavingMode", "powerSavingOnBatteryOnly", "powerSavingLowBatteryOnly", "pullRequestPreviews", "recentPagesPreviews", "reopenClosedTabCurrentSpaceOnly", "reopenClosedTabKeepsSelection", "restoreWindows", "searchEngine", "searchSuggestions", "shareThemeWithWebsites",
+         "reuseExistingTabs", "sharedFavorites", "showLaunchAnimation", "showSpaceHeaderOnSingleSpace", "showStatusBar", "showToolbar", "soundEffects", "splitMiddleClickAddsPane", "splitMorePanes", "splitGrid", "splitStacks",
+diff --git a/Packages/CraCore/Sources/CraCore/SidebarModel.swift b/Packages/CraCore/Sources/CraCore/SidebarModel.swift
+index 275081f..9bf992a 100644
+--- a/Packages/CraCore/Sources/CraCore/SidebarModel.swift
++++ b/Packages/CraCore/Sources/CraCore/SidebarModel.swift
+@@ -773,6 +773,8 @@ public struct AppSettings: Codable, Equatable {
+     public var tabColors: Bool = false
+     /// GitHub #2180: manually name Today headers without Tidy Tabs or Apple Intelligence, off by default.
+     public var manualTabHeaders: Bool = false
++    /// Offer a folder beside Clear for unfinished work when Tidy Tabs is off or unavailable.
++    public var setTabsAside: Bool = false
+     /// Settings ▸ Tabs ▸ "Site icons on folders", on by default, read only on Open folders on cards (Discord, Ady, 9 Dec
+     /// 2026): a folder shows its first tab's site icon there, as in Dia (`GroupIcon`). Off, every folder keeps Arc's
+     /// folder glyph, and only an icon picked for it in Change Icon…, or the emoji Max adds, shows instead.
+@@ -1593,6 +1595,7 @@ extension AppSettings {
+         folderCards = try c.decodeIfPresent(Bool.self, forKey: .folderCards) ?? false
+         tabColors = try c.decodeIfPresent(Bool.self, forKey: .tabColors) ?? false
+         manualTabHeaders = try c.decodeIfPresent(Bool.self, forKey: .manualTabHeaders) ?? false
++        setTabsAside = try c.decodeIfPresent(Bool.self, forKey: .setTabsAside) ?? false
+         moreFolderIcons = try c.decodeIfPresent(Bool.self, forKey: .moreFolderIcons) ?? false
+         siteIconsOnFolders = try c.decodeIfPresent(Bool.self, forKey: .siteIconsOnFolders) ?? true
+         // A color this Cra can't read, such as one a newer Cra adds, is left out, not a settings.json that can't be read.
+diff --git a/Packages/CraCore/Sources/CraCore/TodayOrganizer.swift b/Packages/CraCore/Sources/CraCore/TodayOrganizer.swift
+index cb92c44..b8147fb 100644
+--- a/Packages/CraCore/Sources/CraCore/TodayOrganizer.swift
++++ b/Packages/CraCore/Sources/CraCore/TodayOrganizer.swift
+@@ -6,10 +6,12 @@ public enum TodayOrganizer: Equatable, Sendable {
+ 
+     /// Only inspect the rows needed by the chosen action. The sidebar asks on every rebuild.
+     public static func action(standalone: Bool, tidying: Bool, tidyEnabled: Bool, modelAvailable: Bool,
+-                              canTidy: @autoclosure () -> Bool, folderItems: @autoclosure () -> Int, cards: Bool) -> Self {
++                              canTidy: @autoclosure () -> Bool, setAsideEnabled: Bool,
++                              folderItems: @autoclosure () -> Int, cards: Bool) -> Self {
+         guard !standalone else { return .none }
+         if tidying { return .running }
+         if tidyEnabled && modelAvailable { return canTidy() ? .tidy : .none }
++        guard setAsideEnabled else { return .none }
+         let count = folderItems()
+         return count > 0 ? .folder(items: count, cards: cards) : .none
+     }
+diff --git a/Packages/CraCore/Tests/CraCoreTests/SettingsMergeTests.swift b/Packages/CraCore/Tests/CraCoreTests/SettingsMergeTests.swift
+index 0c7436e..40cef69 100644
+--- a/Packages/CraCore/Tests/CraCoreTests/SettingsMergeTests.swift
++++ b/Packages/CraCore/Tests/CraCoreTests/SettingsMergeTests.swift
+@@ -5,6 +5,16 @@ import Testing
+ /// Settings from another Mac merged field by field with this Mac's changes since the bundle both had (X, Chris Coyier,
+ /// 25 Nov 2026: "Archive tabs after" set on one Mac came back as 12 hours from the other).
+ struct SettingsMergeTests {
++    @Test func setTabsAsideIsOptInAndSurvivesSavingAndSync() throws {
++        let old = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
++        #expect(!AppSettings().setTabsAside && !old.setTabsAside)
++        var enabled = old
++        enabled.setTabsAside = true
++        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(enabled))
++        #expect(saved.setTabsAside && old.applyingSynced(saved).setTabsAside)
++        #expect(!saved.applyingSynced(old).setTabsAside)
++    }
++
+     @Test(.bug("https://github.com/crabrowser/cra/issues/1723")) func olderBundleCannotResetFieldsItNeverWrote() throws {
+         var base = AppSettings()
+         base.liquidGlassSidebarControls = true
+diff --git a/Packages/CraCore/Tests/CraCoreTests/TodayOrganizerTests.swift b/Packages/CraCore/Tests/CraCoreTests/TodayOrganizerTests.swift
+index 7f4b4bb..a21393d 100644
+--- a/Packages/CraCore/Tests/CraCoreTests/TodayOrganizerTests.swift
++++ b/Packages/CraCore/Tests/CraCoreTests/TodayOrganizerTests.swift
+@@ -2,32 +2,47 @@ import CraCore
+ import Testing
+ 
+ struct TodayOrganizerTests {
++    @Test func disabledKeepsClearAloneWithoutInspectingRowsOrChangingTidy() {
++        var reads = 0
++        func count() -> Int {
++            reads += 1
++            return 8
++        }
++        for (enabled, available) in [(false, false), (false, true), (true, false), (true, true)] {
++            let action = TodayOrganizer.action(standalone: false, tidying: false, tidyEnabled: enabled,
++                                               modelAvailable: available, canTidy: true, setAsideEnabled: false,
++                                               folderItems: count(), cards: false)
++            #expect(action == (enabled && available ? .tidy : .none))
++        }
++        #expect(reads == 0)
++    }
++
+     @Test func aFolderWhenTidyIsOffOrUnavailable() {
+         for (enabled, available) in [(false, false), (false, true), (true, false)] {
+             for count in [1, 5, 6, 100] {
+                 let action = TodayOrganizer.action(standalone: false, tidying: false, tidyEnabled: enabled,
+-                                                   modelAvailable: available, canTidy: true, folderItems: count, cards: false)
++                                                   modelAvailable: available, canTidy: true, setAsideEnabled: true, folderItems: count, cards: false)
+                 #expect(action == .folder(items: count, cards: false))
+             }
+         }
+         #expect(TodayOrganizer.action(standalone: false, tidying: false, tidyEnabled: false, modelAvailable: true,
+-                                      canTidy: false, folderItems: 2, cards: true) == .folder(items: 2, cards: true))
++                                      canTidy: false, setAsideEnabled: true, folderItems: 2, cards: true) == .folder(items: 2, cards: true))
+     }
+ 
+     @Test func keepTidysThresholdAndNeverSwitchActionsDuringARun() {
+         for canTidy in [true, false] {
+             let action = TodayOrganizer.action(standalone: false, tidying: false, tidyEnabled: true, modelAvailable: true,
+-                                               canTidy: canTidy, folderItems: 5, cards: false)
++                                               canTidy: canTidy, setAsideEnabled: true, folderItems: 5, cards: false)
+             #expect(action == (canTidy ? .tidy : .none))
+         }
+         #expect(TodayOrganizer.action(standalone: false, tidying: true, tidyEnabled: false, modelAvailable: false,
+-                                      canTidy: false, folderItems: 9, cards: false) == .running)
++                                      canTidy: false, setAsideEnabled: true, folderItems: 9, cards: false) == .running)
+     }
+ 
+     @Test func noFolderInAStandaloneWindowOrWithoutTabs() {
+         #expect(TodayOrganizer.action(standalone: true, tidying: false, tidyEnabled: false, modelAvailable: false,
+-                                      canTidy: true, folderItems: 6, cards: false) == .none)
++                                      canTidy: true, setAsideEnabled: true, folderItems: 6, cards: false) == .none)
+         #expect(TodayOrganizer.action(standalone: false, tidying: false, tidyEnabled: false, modelAvailable: false,
+-                                      canTidy: false, folderItems: 0, cards: false) == .none)
++                                      canTidy: false, setAsideEnabled: true, folderItems: 0, cards: false) == .none)
+     }
+ }
+diff --git a/Sources/Cra/Services/SidebarStore.swift b/Sources/Cra/Services/SidebarStore.swift
+index abf848f..0c09a88 100644
+--- a/Sources/Cra/Services/SidebarStore.swift
++++ b/Sources/Cra/Services/SidebarStore.swift
+@@ -3181,7 +3181,7 @@ extension SidebarStore {
+     /// Arc's New Folder with cards off, from the menu bar's Tabs menu, the command bar, the + menu and a space's menu: an
+     /// empty folder named New Folder at the end of the space's Pinned, or its top with "New folders at the top", open,
+     /// for its name to be typed (TabGroupEdits.newFolderIndex, #1649). A collapsed Pinned opens for it. Returns the new
+-    /// folder. Collect Today uses the same placement, closed around the tabs, with the group name on cards.
++    /// folder. Set Aside uses the same placement, closed around the tabs, with the group name on cards.
+     @discardableResult
+     func newFolder(inSpace sid: UUID, cards: Bool = false, open: Bool = true) -> SidebarItem? {
+         guard let space = spaces[sid], let pinned = items[space.pinnedContainerID] else { return nil }
+@@ -4309,13 +4309,14 @@ extension SidebarStore {
+         guard let today = spaces[sid]?.todayContainerID else { return .none }
+         return TodayOrganizer.action(standalone: isStandalone(space: sid), tidying: tidyingSpaces.contains(sid),
+                                      tidyEnabled: settings.tidyTabs, modelAvailable: modelAvailable, canTidy: canTidy(sid),
++                                     setAsideEnabled: settings.setTabsAside,
+                                      folderItems: hasTabs(under: today) ? items[today]?.children.count ?? 0 : 0,
+                                      cards: settings.folderCards)
+     }
+ 
+     /// Pin Today's whole tree in place, keeping splits, selections and group names. Moving one tab at a time would
+     /// repeatedly edit the same lists, dissolve groups and ask Tidy Tab Titles to rename the tabs.
+-    func collectToday(_ sid: UUID, modelAvailable: Bool) -> UUID? {
++    func setTabsAside(_ sid: UUID, modelAvailable: Bool) -> UUID? {
+         guard case .folder(_, let cards) = todayOrganizer(sid, modelAvailable: modelAvailable),
+               let space = spaces[sid], let today = items[space.todayContainerID] else { return nil }
+         var result: UUID?
+diff --git a/Sources/Cra/UI/Settings/TabsLinksPages.swift b/Sources/Cra/UI/Settings/TabsLinksPages.swift
+index 49e5ce5..6de8fa3 100644
+--- a/Sources/Cra/UI/Settings/TabsLinksPages.swift
++++ b/Sources/Cra/UI/Settings/TabsLinksPages.swift
+@@ -54,6 +54,10 @@ struct BehaviorPage: View {
+                                   detail: "Right-click selected Today tabs ▸ New Header names a group.",
+                                   isOn: $store.settings.manualTabHeaders)
+                 SettingsCardDivider()
++                SettingsToggleRow("Set tabs aside for later",
++                                  detail: "When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder.",
++                                  isOn: $store.settings.setTabsAside)
++                SettingsCardDivider()
+                 // #154: Arc's favorites, one set per profile.
+                 SettingsToggleRow("Share Favorites across Spaces",
+                                   detail: "Spaces on the same profile share their Favorites.",
+diff --git a/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift b/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift
+index c381773..ec38fbb 100644
+--- a/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift
++++ b/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift
+@@ -4588,7 +4588,7 @@ struct ClipboardPaste: Equatable {
+     }
+ }
+ 
+-/// The line between Pinned and Today. With Tidy off or unavailable, a folder button sits beside Clear.
++/// The line between Pinned and Today. With Tidy off or unavailable, Set Aside can sit beside Clear.
+ /// A Library ▸ Spaces card keeps Clear alone unless Tidy is running.
+ final class DividerRowView: SidebarRowView {
+     fileprivate static let lineThickness: CGFloat = 1
+@@ -4655,7 +4655,7 @@ final class DividerRowView: SidebarRowView {
+             tidyReveal = SidebarHoverReveal()
+             let b = SidebarGlyphButton(symbol: "folder.badge.plus", size: 24, height: 18, iconSize: 12,
+                                        help: help, colors: colors) { [weak list] in
+-                guard let list, let id = list.store.collectToday(list.spaceID, modelAvailable: TidyTabsService.shared.modelAvailable)
++                guard let list, let id = list.store.setTabsAside(list.spaceID, modelAvailable: TidyTabsService.shared.modelAvailable)
+                 else { return }
+                 list.ui.clearPicks()
+                 list.ui.renamingID = id
+diff --git a/Tests/Scenarios/collect-today.scenario b/Tests/Scenarios/collect-today.scenario
+index 4b5f1dd..6768933 100644
+--- a/Tests/Scenarios/collect-today.scenario
++++ b/Tests/Scenarios/collect-today.scenario
+@@ -1,7 +1,7 @@
+ # On a Mac without a model the folder beside Clear takes the whole space's Today, even below six tabs.
+ env CRA_TIDY_FAKE_MODEL=off
+ budget rss=900 stalls50=30
+-seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"tidyTabs":true,"folderCards":false,"newFoldersAtTop":false}
++seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"tidyTabs":true,"setTabsAside":true,"folderCards":false,"newFoldersAtTop":false}
+ cra://debug?windowSize=1200x800
+ cra://open?url=${PAGE}?n=first
+ expect-log loaded 127\.0\.0\.1
+@@ -38,3 +38,9 @@ cra://debug?todayOrder=kept&section=pinned
+ expect-log today order kept: Qx\{\S+n=second , \S+n=first\} \| New Folder\{\S+n=third\}$
+ reject-log Tidy Tabs: completed
+ cra://debug?checkStore=1
++
++# The switch is available on the same Mac, outside the AI pane.
++cra://debug?settingsPane=tabs/behavior
++wait 1
++cra://debug?settingsRows=aside&find=Set tabs aside for later
++expect-log settings rows aside: Set tabs aside for later=shown$
+diff --git a/Tests/StoreTests.swift b/Tests/StoreTests.swift
+index f7ff400..46dadd5 100644
+--- a/Tests/StoreTests.swift
++++ b/Tests/StoreTests.swift
+@@ -211,7 +211,7 @@ enum StoreTests {
+             { pickedTabsBecomeAGroupOnCards() },
+             { newFolderMakesAnEmptyGroupInTodayOnCards() },
+             { newFolderGoesToTheEndOfPinned() },
+-            { collectTodayInOneFolder() },
++            { setTabsAsideInOneFolder() },
+             { pinAndUnpinMoveAGroupAcrossTheLine() },
+             { duplicateCopiesAGroupBelowIt() },
+             { separateTabsLeaveTheTabsInTheGroupsPlace() },
+@@ -6813,7 +6813,7 @@ enum StoreTests {
+     }
+ 
+     @MainActor
+-    private static func collectTodayInOneFolder() {
++    private static func setTabsAsideInOneFolder() {
+         let store = AppComposition(clock: ManualScheduler()).store
+         let old = store.settings
+         defer { store.settings = old }
+@@ -6833,10 +6833,16 @@ enum StoreTests {
+         let other = store.createSpace(title: "Untouched", emoji: "🌿")
+         let elsewhere = store.createTab(url: "https://example.org/elsewhere", in: other.id)
+         let rows = store.children(of: today).map(\.id), tabs = store.tabs(under: today).map(\.id)
++        store.settings.setTabsAside = true
++        guard case .folder = store.todayOrganizer(sid, modelAvailable: false) else { return expect(false, "set up: button shown") }
++        store.settings.setTabsAside = false
++        expect(store.setTabsAside(sid, modelAvailable: false) == nil && store.children(of: today).map(\.id) == rows,
++               "switching off while the button is visible prevents a stale click from moving any tabs")
++        store.settings.setTabsAside = true
+         let archive = store.archive, revision = store.revision
+         var titleRequests: [UUID] = []
+         store.tabPinned = { titleRequests.append($0) }
+-        guard let id = store.collectToday(sid, modelAvailable: true), let folder = store.item(id) else {
++        guard let id = store.setTabsAside(sid, modelAvailable: true), let folder = store.item(id) else {
+             return expect(false, "with Tidy off the folder works even on a Mac with a model")
+         }
+         expect(store.revision == revision + 1 && store.archive == archive, "one change and nothing archived")
+@@ -6855,21 +6861,24 @@ enum StoreTests {
+         expect(titleRequests.isEmpty && !store.undoTidy(), "no AI title work or stale header undo")
+         expect(store.selectedTabID(in: sid) == made.loose && store.selectedTabID == elsewhere.id
+                && store.item(elsewhere.id)?.parentID == other.todayContainerID, "both spaces keep their selections")
+-        expect(store.collectToday(sid, modelAvailable: false) == nil && store.revision == revision + 1,
++        expect(store.setTabsAside(sid, modelAvailable: false) == nil && store.revision == revision + 1,
+                "a repeated click cannot make an empty folder")
+ 
+         store.settings.folderCards = true
+         store.settings.newFoldersAtTop = true
+         store.settings.tidyTabs = true
+         let last = store.createTab(url: "https://example.org/last", in: sid, select: false)
+-        expect(store.collectToday(sid, modelAvailable: true) == nil, "enabled Tidy keeps its threshold")
++        expect(store.setTabsAside(sid, modelAvailable: true) == nil, "enabled Tidy keeps its threshold")
+         store.setTidying(sid, true)
+-        expect(store.collectToday(sid, modelAvailable: false) == nil, "a pending run cannot race a move")
++        expect(store.setTabsAside(sid, modelAvailable: false) == nil, "a pending run cannot race a move")
+         store.setTidying(sid, false)
+-        guard let next = store.collectToday(sid, modelAvailable: false) else { return expect(false, "the model is unavailable") }
++        guard let next = store.setTabsAside(sid, modelAvailable: false) else { return expect(false, "the model is unavailable") }
+         expect(store.children(of: pinned).first?.id == next && store.item(next)?.title == "New Group"
+                && store.item(next)?.children == [last.id], "one tab works on cards, honoring New folders at the top")
+-        expect(store.integrityProblems().isEmpty, "collecting Today leaves a sound tree")
++        store.settings.setTabsAside = false
++        expect(store.item(next)?.children == [last.id] && store.item(id)?.children == rows,
++               "turning Set Aside off keeps the folders already made")
++        expect(store.integrityProblems().isEmpty, "setting tabs aside leaves a sound tree")
+     }
+ 
+     // promise: #1649
+diff --git a/resources/l10n/ja.lproj/Localizable.strings b/resources/l10n/ja.lproj/Localizable.strings
+index 2a8afa4..7159114 100644
+--- a/resources/l10n/ja.lproj/Localizable.strings
++++ b/resources/l10n/ja.lproj/Localizable.strings
+@@ -574,3 +574,7 @@
+ "trigger.viewSource" = "ソースコード HTML ページのソース";
+ "trigger.zoomIn" = "ズームイン 大きく 文字を大きく";
+ "trigger.zoomOut" = "ズームアウト 小さく 文字を小さく";
++
++/* Local preview for language review. */
++"Set tabs aside for later" = "タブを後で見るためにまとめる";
++"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "「タブを整理」がオフまたは利用できないときは、「クリア」の横のボタンで、このスペースの未固定のタブを固定フォルダーにまとめられます。";
+diff --git a/resources/l10n/ru.lproj/Localizable.strings b/resources/l10n/ru.lproj/Localizable.strings
+index 80a1ccb..94794e9 100644
+--- a/resources/l10n/ru.lproj/Localizable.strings
++++ b/resources/l10n/ru.lproj/Localizable.strings
+@@ -3297,3 +3297,7 @@
+ 
+ /* Поделиться Cra */
+ "Here’s a link to download Cra, the browser I was telling you about!" = "Вот где можно скачать Cra — тот самый браузер, о котором мы говорили!";
++
++/* Local preview for language review. */
++"Set tabs aside for later" = "Отложить вкладки на потом";
++"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "Когда функция «Упорядочить вкладки» выключена или недоступна, кнопка рядом с «Очистить» переносит незакреплённые вкладки этого пространства в одну закреплённую папку.";
+diff --git a/resources/l10n/tr.lproj/Localizable.strings b/resources/l10n/tr.lproj/Localizable.strings
+index 59242e4..da52530 100644
+--- a/resources/l10n/tr.lproj/Localizable.strings
++++ b/resources/l10n/tr.lproj/Localizable.strings
+@@ -3069,3 +3069,7 @@
+ "Open All in New Tabs" = "Tümünü Yeni Sekmelerde Aç";
+ "Open pinned tabs in Today" = "Sabitlenmiş sekmeleri günlük sekme olarak aç";
+ "Clicking a pinned tab opens its saved page in a new Today tab. The pin stays unchanged." = "Sabitlenmiş bir sekmeye tıklayınca kayıtlı sayfası yeni bir günlük sekmede açılır. Sabitlenmiş sekme değişmez.";
++
++/* Local preview for language review. */
++"Set tabs aside for later" = "Sekmeleri sonraya bırak";
++"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "Sekmeleri Toparla kapalıysa veya kullanılamıyorsa Temizle’nin yanındaki düğme, bu alandaki sabitlenmemiş sekmeleri sabitlenmiş bir klasöre taşır.";
+diff --git a/resources/l10n/zh-Hans.lproj/Localizable.strings b/resources/l10n/zh-Hans.lproj/Localizable.strings
+index dfec948..81802d7 100644
+--- a/resources/l10n/zh-Hans.lproj/Localizable.strings
++++ b/resources/l10n/zh-Hans.lproj/Localizable.strings
+@@ -3202,3 +3202,7 @@
+ "trigger.viewMedia" = "媒体 查看媒体 图片 视频";
+ "trigger.zoomIn" = "放大 缩放";
+ "trigger.zoomOut" = "缩小 缩放";
++
++/* Local preview for language review. */
++"Set tabs aside for later" = "暂存标签页";
++"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "“整理标签页”关闭或不可用时，点按“清除”旁的按钮，可将当前空间的未固定标签页收进一个固定文件夹。";
+diff --git a/resources/l10n/zh-Hant.lproj/Localizable.strings b/resources/l10n/zh-Hant.lproj/Localizable.strings
+index 703dbd9..bce1173 100644
+--- a/resources/l10n/zh-Hant.lproj/Localizable.strings
++++ b/resources/l10n/zh-Hant.lproj/Localizable.strings
+@@ -3203,3 +3203,7 @@
+ "trigger.toggleDarkWebsiteForSite" = "為此網站切換深色模式 單一網站深色";
+ "trigger.toggleDeveloperMode" = "開發者模式 切換開發者模式";
+ "trigger.viewArchive" = "歷史 歷史記錄 瀏覽記錄";
++
++/* Local preview for language review. */
++"Set tabs aside for later" = "暫存分頁";
++"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "「整理分頁」關閉或無法使用時，按一下「清除」旁的按鈕，即可將目前空間中未釘選的分頁收進同一個釘選的檔案夾。";

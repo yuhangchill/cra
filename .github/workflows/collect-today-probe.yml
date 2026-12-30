@@ -1,4 +1,4 @@
-name: Collect Today · fork checks
+name: Set Tabs Aside · settings preview
 
 on:
   push:
@@ -18,9 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Apply the temporary settings preview on the runner
+        run: git apply .github/workflows/set-aside-preview.patch
       - name: Run the platform-independent suites
         run: |
           swift --version
@@ -36,49 +38,57 @@ jobs:
         run: |
           python3 -I scripts/lint.py
           python3 -I scripts/promises.py
+          python3 -I scripts/settings-index.py --check
           python3 -I scripts/l10n.py check
-
-  native:
-    if: github.repository == 'yuhangchill/cra'
-    name: macOS 15 · store and Tidy Tabs
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Select a Swift 6.2 toolchain when available
-        run: |
-          sw_vers
-          for x in /Applications/Xcode_26*.app; do
-            if [ -d "$x" ]; then echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; fi
-          done
-      - name: Store integration tests
-        run: |
-          xcrun swiftc --version
-          scripts/test-store.sh
-      - name: Tidy Tabs lifecycle
-        if: ${{ !cancelled() }}
-        run: scripts/test-tidy-tabs.sh
 
   app:
     if: github.repository == 'yuhangchill/cra'
-    name: Build Cra and exercise the sidebar
-    runs-on: xcode-27
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    name: Cra settings and tests · ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Apply the temporary settings preview on the runner
+        run: git apply .github/workflows/set-aside-preview.patch
+      - name: Select Xcode 26 on macOS 15 when installed
+        if: matrix.os == 'macos-15'
+        run: |
+          for x in /Applications/Xcode_26*.app; do
+            if [ -d "$x" ]; then echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; fi
+          done
       - name: Build and verify Cra
         run: |
           sw_vers
           xcrun swiftc --version
           scripts/build.sh debug
           codesign --verify --deep --strict build/Cra.app
-      - name: Virtual Retina display
-        run: scripts/virtual-display.sh
-      - name: Test collection, Clear, Tidy and pinned folders
+      - name: Capture real Settings windows in Chinese and English
+        if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
+        run: bash .github/workflows/set-aside-screens.sh
+      - name: Save Settings screenshots before running the rest of the tests
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: settings-${{ matrix.os }}
+          path: build/collect-shots/settings-*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Store integration tests
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
+        run: |
+          xcrun swiftc --version
+          scripts/test-store.sh
+      - name: Tidy Tabs lifecycle
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
+        run: scripts/test-tidy-tabs.sh
+      - name: Test Set Aside, Clear, Tidy and native settings switches
+        if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
         env:
           CRA_TEST_SCREEN: Cra Test Display
           CRA_SCENARIO_VM: '1'
@@ -86,7 +96,7 @@ jobs:
           CRA_BUDGETS: report
         run: |
           failed=()
-          for s in collect-today today-clear-sidebar-hover tidy-tabs pinned-in-today; do
+          for s in collect-today today-clear-sidebar-hover tidy-tabs pinned-in-today settings-native-switches; do
             scripts/scenario.sh "$s" || failed+=("$s")
           done
           if [ "${#failed[@]}" -gt 0 ]; then echo "Failed: ${failed[*]}"; exit 1; fi
@@ -111,9 +121,9 @@ jobs:
           scripts/scenario.sh collect-today-capture
       - name: Keep fixture screenshots and test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: collect-today
+          name: sidebar-and-logs-${{ matrix.os }}
           path: |
             build/collect-shots/*.png
             build/scenarios/*/cra.log
