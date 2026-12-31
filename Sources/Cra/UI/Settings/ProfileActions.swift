@@ -43,19 +43,9 @@ extension AppDialog {
                   actions: [DialogAction(L10n.tr("Delete Profile"), role: .destructive), .cancel])
     }
 
-    static func profileCopyResult(restart: Bool, failed: [String]) -> AppDialog? {
-        guard restart || !failed.isEmpty else { return nil }
-        let title = L10n.tr("Profile created")
-        var notes = [String]()
-        if !failed.isEmpty {
-            let missed = SharedExtensions.joined(failed)
-            notes.append(L10n.tr("Some data couldn’t be copied (\(missed))."))
-        }
-        guard restart else { return AppDialog(title: title, message: notes.joined()) }
-        notes.append(L10n.tr("Restart Cra to finish importing the selected data."))
-        // A second Return after Duplicate must not restart the browser.
-        return AppDialog(title: title, message: notes.joined(separator: "\n\n"),
-                         actions: [DialogAction(L10n.tr("Restart Cra")), DialogAction(L10n.tr("Not Now"), role: .cancel)],
-                         needsClick: true)
+    static func profileCopyFailure(_ failed: [String]) -> AppDialog? {
+        guard !failed.isEmpty else { return nil }
+        let missed = SharedExtensions.joined(failed)
+        return AppDialog(title: L10n.tr("Profile created"), message: L10n.tr("Some data couldn’t be copied (\(missed))."))
     }
 }

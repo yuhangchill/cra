@@ -17,8 +17,12 @@ extension ExtensionStore {
         let picked = list.confirmed(selection, current: profileCopyList(source: source))
         var plan = ProfileCopyImport(source: source, target: target)
         plan.incomplete = picked.count != selection.count
+        let enabled = Dictionary(entries(inProfile: source).map { ($0.extensionID, $0) }, uniquingKeysWith: { first, _ in first })
         for item in picked {
-            guard let entry = entries.first(where: { $0.extensionID == item.id }) else { continue }
+            guard let entry = enabled[item.id] else {
+                plan.incomplete = true
+                continue
+            }
             switch item.kind {
             case .shared:
                 setShared(entry, profile: target, included: true)
@@ -42,25 +46,20 @@ struct ProfileCopyImport: Sendable {
     var folders: [String: String] = [:]
     var incomplete = false
 
-    struct Result: Sendable {
-        var failed: [String] = []
-        var restart = false
-    }
-
-    func run(passwords: Bool, signIns: Bool) -> Result {
+    func run(passwords: Bool, signIns: Bool) -> [String] {
         let root = AppPaths.chromiumCache
         let map = ImportProfileMap(folders: [source: target])
         let dir = root.appendingPathComponent(source, isDirectory: true)
-        var result = Result()
-        if passwords || signIns {
-            do {
-                let profile = ChromiumProfile(id: source, name: source, dir: dir)
-                let staged = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: passwords, signIns: signIns)
-                result.restart = staged
-            } catch {
-                if passwords { result.failed.append(L10n.tr("Passwords")) }
-                if signIns { result.failed.append(L10n.tr("Sign-ins")) }
-            }
+        var failed = [String]()
+        let profile = ChromiumProfile(id: source, name: source, dir: dir)
+        // An unreadable database must not hide a failure or prevent copying the other category.
+        if passwords {
+            do { _ = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: true, signIns: false) }
+            catch { failed.append(L10n.tr("Passwords")) }
+        }
+        if signIns {
+            do { _ = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: false, signIns: true) }
+            catch { failed.append(L10n.tr("Sign-ins")) }
         }
         var missed = incomplete
         if !installs.isEmpty || !folders.isEmpty {
@@ -69,13 +68,12 @@ struct ProfileCopyImport: Sendable {
             for id in installs.union(folders.keys) {
                 do {
                     let outcome = try copyExtension(id, available: available, root: root, map: map)
-                    result.restart = true
                     if outcome == .failed { missed = true }
                 } catch { missed = true }
             }
         }
-        if missed { result.failed.append(L10n.tr("Extensions")) }
-        return result
+        if missed { failed.append(L10n.tr("Extensions")) }
+        return failed
     }
 
     private func copyExtension(_ id: String, available: [ImportableExtension], root: URL,

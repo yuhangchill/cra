@@ -258,6 +258,7 @@ enum StoreTests {
             { tabContainersFollowTheirTabs() },
             { tabContainersShareTheirLoginsAcrossSpaces() },
             { duplicateProfileLeavesSpacesAlone() },
+            { try duplicateProfileOnlyCopiesSelectedData() },
             { aSpaceUsesAProfileOrContainers() },
             { aSpaceOpensNewTabsInItsDefaultContainer() },
             { aSplitsNewPaneOpensInTheSpacesDefaultContainer() },
@@ -9239,6 +9240,41 @@ enum StoreTests {
         expect(store.freshPageContainer(inSpace: UUID()) == nil, "nor does a space that's gone")
     }
 
+    private static func duplicateProfileOnlyCopiesSelectedData() throws {
+        SafeStorage.prepare(profileIsFree: false)
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("cra-copy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root); try? fm.removeItem(at: CredentialImport.pendingFile) }
+        let source = root.appendingPathComponent("Default", isDirectory: true)
+        try writeCookies(source.appendingPathComponent("Cookies"), rows: """
+            INSERT INTO cookies VALUES (1, '.example.test', '', 'sid', 'test', x'', '/', 0, 1, 1, 1, 0, 0, 1, 0, 2, 443, 1, 0, 1);
+            """)
+        let secret = ChromiumCrypto.encrypt(Data("test".utf8), key: SafeStorage.key!).map { String(format: "%02x", $0) }.joined()
+        writeSQLite(source.appendingPathComponent("Login Data"), """
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO meta VALUES ('version', '1');
+            CREATE TABLE logins(origin_url TEXT, action_url TEXT, username_element TEXT, username_value TEXT, password_element TEXT,
+                                password_value BLOB, signon_realm TEXT, scheme INTEGER, date_created INTEGER, blacklisted_by_user INTEGER);
+            INSERT INTO logins VALUES ('https://example.test/', '', '', 'test', '', X'\(secret)', 'https://example.test/', 0, 1, 0);
+            """)
+        let profile = ChromiumProfile(id: "Default", name: "Studio", dir: source)
+        let missing = try? ChromiumImporter.stageProfileCopy(profile, into: ImportProfileMap(), passwords: true, signIns: true)
+        expect(missing == nil && !CredentialImport.hasPending, "a copy never falls back to Default")
+        for passwords in [true, false] {
+            let fresh = BrowserProfile(id: UUID(), name: "Copy").directoryName
+            let map = ImportProfileMap(folders: [profile.id: fresh])
+            let staged = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: passwords, signIns: !passwords)
+            expect(staged, "the selected category waits for launch")
+            CredentialImport.applyPending(root: root)
+            let folder = root.appendingPathComponent(fresh, isDirectory: true)
+            let data = folder.appendingPathComponent(passwords ? "Login Data" : "Cookies")
+            let rows = SQLiteSnapshot(copying: data)?.rows(passwords ? "SELECT username_value FROM logins" : "SELECT name FROM cookies")
+            expect(rows?.count == 1 && !CredentialImport.hasPending, "only the selected category goes to the new profile")
+            expect(!fm.fileExists(atPath: folder.appendingPathComponent(passwords ? "Cookies" : "Login Data").path),
+                   "the other database is never created")
+        }
+    }
+
     @MainActor
     private static func duplicateProfileLeavesSpacesAlone() {
         let store = AppComposition(clock: ManualScheduler()).store
@@ -13631,21 +13667,6 @@ enum StoreTests {
         let snapshot = SQLiteSnapshot(copying: source.appendingPathComponent("Login Data"))
         var logins = snapshot.map { ChromiumImporter.readLogins($0, key: key) } ?? []
         expect(logins.count == 3, "the three passwords are read")
-        // A duplicate uses the same importer but maps only the requested database to a fresh folder.
-        SafeStorage.prepare(profileIsFree: false)
-        defer { try? fm.removeItem(at: CredentialImport.pendingFile) }
-        let fresh = BrowserProfile(id: UUID(), name: "Copy").directoryName
-        let profile = ChromiumProfile(id: "Default", name: "Studio", dir: source)
-        let map = ImportProfileMap(folders: [profile.id: fresh])
-        let skip = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: false, signIns: true)
-        expect(!skip && !CredentialImport.hasPending, "sign-ins alone skip passwords")
-        let missing = try? ChromiumImporter.stageProfileCopy(profile, into: ImportProfileMap(), passwords: true, signIns: false)
-        expect(missing == nil && !CredentialImport.hasPending, "never fall back to Default")
-        let copied = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: true, signIns: false)
-        let base = try folder("Default", "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('version', '1');")
-        CredentialImport.applyPending(root: root)
-        expect(copied && schemes(root.appendingPathComponent(fresh)) == schemes(source), "passwords go to the new profile")
-        expect(schemes(base).isEmpty && !CredentialImport.hasPending, "Default remains empty")
         // Staged by a Cra from before #2492: the file has no scheme.
         let staged = try JSONDecoder().decode(ImportedLogin.self, from: Data("""
             {"originURL":"https://router.example/","actionURL":"","usernameElement":"","username":"staged","passwordElement":"",
@@ -13802,14 +13823,6 @@ enum StoreTests {
         expect(values == ["value-frame", "value-own", "value-sid"], "every cookie that decrypts is in the profile, under Cra's key: \(values)")
         expect(rows.map { "\($0["top_frame_site_key"] ?? "") \($0["has_cross_site_ancestor"] ?? "")" } == ["https://other.test 1", "https://example.test 0", " 1"],
                "partitioned cookies stay under their site")
-        let fresh = BrowserProfile(id: UUID(), name: "Copy").directoryName
-        let profile = ChromiumProfile(id: "Profile X", name: "Studio", dir: cra.appendingPathComponent("Profile X"))
-        let map = ImportProfileMap(folders: [profile.id: fresh])
-        let staged = try ChromiumImporter.stageProfileCopy(profile, into: map, passwords: false, signIns: true)
-        CredentialImport.applyPending(root: cra)
-        let copied = SQLiteSnapshot(copying: cra.appendingPathComponent(fresh + "/Cookies"))
-        expect(staged && copied?.rows("SELECT name FROM cookies").count == 3, "the selected sign-ins go to the duplicate")
-        expect(!FileManager.default.fileExists(atPath: cra.appendingPathComponent(fresh + "/Login Data").path), "no passwords requested")
         expect(!CredentialImport.hasPending, "nothing stays staged")
     }
 
