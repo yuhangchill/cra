@@ -601,6 +601,7 @@ enum DialogTests {
 
     @MainActor
     private static func snapshots(in directory: String) throws {
+        expect(BrandMark.image != nil, "the snapshot bundle includes Cra’s mark")
         let examples: [(String, AppDialog)] = [
             ("delete-easel", .easelDeletion()),
             ("clear-archive", .archiveClearing()),
