@@ -1,0 +1,3 @@
+#3180  Packages/CraCore/Tests/CraCoreTests/MCPSessionTests.swift::oversizedIndexKeepsFailureAndSkippedSteps  39141e714ba0
+#3180  Packages/CraCore/Tests/CraCoreTests/MCPSessionTests.swift::oversizedScreenshotsKeepClickAndStatuses  b8e9c0267f7c
+#3180  Packages/CraCore/Tests/CraCoreTests/MCPSessionTests.swift::repeatedResultsGoBeforeAnythingElse  f6a562de00b7

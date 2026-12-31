@@ -181,7 +181,7 @@ extension MainWindowController {
             ExtensionPopupWindow.closeShown()
             return
         }
-        (NSApp.delegate as? AppDelegate)?.noteExtensionUse(profile: profileDirectoryName)
+        (NSApp.delegate as? AppDelegate)?.noteExtensionUse(in: self)
         let bar = toolbarBottomOnScreen()
         let browser = currentBrowser
         let actualTrigger = triggerFrame ?? (shell.focusedCard?.toolbarHost as? PaneToolbarView)?.extensionButtonFrameOnScreen(id)

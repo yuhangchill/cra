@@ -417,6 +417,20 @@ enum PerfTests {
     /// Before, one callback in 256 was timed by the wall clock and multiplied by 256, a stall
     /// report included. Here each stall report waits 2 ms off the CPU.
     @MainActor static func theObserversCostIsCPUNotWaiting() {
+        // A run times about three callbacks by the wall clock, so one the Mac interrupts puts the average up: 128 µs each
+        // on a busy GitHub Mac (30 Dec 2026). Waiting counted in is 1,000 µs or more, in every run. So the lowest of up to
+        // three runs has to stay under 400.
+        var perCallback = Double.infinity, callbacks = 0
+        for _ in 0..<3 where perCallback >= 400_000 {
+            let run = observerCost()
+            callbacks = run.callbacks
+            perCallback = min(perCallback, run.perCallback)
+        }
+        expect(callbacks >= 512, "the loop turned often enough to time some callbacks (\(callbacks))")
+        expect(perCallback < 400_000, "a callback costs its CPU, not the 2 ms it waited (\(Int(perCallback)) ns each)")
+    }
+
+    @MainActor static func observerCost() -> (callbacks: Int, perCallback: Double) {
         let observer = MainLoopObserver(stallMs: 0, slowMs: 60_000, hangMs: 60_000,
                                         onStall: { _, _, _ in usleep(2_000) }, onSlow: { _, _, _ in }, onHang: { _, _, _ in }, onWatch: {})
         observer.start()
@@ -433,9 +447,7 @@ enum PerfTests {
         timer.invalidate()
         observer.stop()
         let d = observer.drain()
-        let perCallback = Double(d.observerNs) / Double(max(d.callbacks, 1))
-        expect(d.callbacks >= 512, "the loop turned often enough to time some callbacks (\(d.callbacks))")
-        expect(perCallback < 100_000, "a callback costs its CPU, not the 2 ms it waited (\(Int(perCallback)) ns each)")
+        return (d.callbacks, Double(d.observerNs) / Double(max(d.callbacks, 1)))
     }
 
     // promise: crash-watchdog-cpu-clock-back

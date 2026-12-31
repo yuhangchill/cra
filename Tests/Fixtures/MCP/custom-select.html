@@ -1,0 +1,11 @@
+<!doctype html>
+<script>window.clicked = []</script>
+<button id="plan" aria-controls="plans" aria-haspopup="listbox" onclick="document.getElementById('plans').hidden=false">Plan</button>
+<ul id="plans" role="listbox" hidden>
+  <li role="option" onclick="window.clicked.push('Free')">Free</li>
+  <li role="option" aria-disabled="true" onclick="window.clicked.push('Pro')">Pro</li>
+  <div role="group" aria-disabled="true">
+    <li role="option" onclick="window.clicked.push('Team')">Team</li>
+  </div>
+  <li role="option" disabled onclick="window.clicked.push('Legacy')">Legacy</li>
+</ul>

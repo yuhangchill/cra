@@ -60,13 +60,8 @@ public final class MCPSession {
                 return
             }
             if encoded.count > MCPProtocol.messageLimit {
-                // A batch of screenshots may fit without its optional step index. Re-encode
-                // the same result once so adding metadata never costs the client the images.
-                if batch, var result = object["result"] as? [String: Any],
-                   var structured = result["structuredContent"] as? [String: Any],
-                   structured.removeValue(forKey: "steps") != nil {
-                    result["structuredContent"] = structured.isEmpty ? nil : structured
-                    send(MCPProtocol.result(id: object["id"] ?? NSNull(), value: result))
+                if batch, let reply = MCPBatch.fitReply(object) {
+                    completion(reply)
                     return
                 }
                 completion(try? JSONSerialization.data(withJSONObject: MCPProtocol.error(

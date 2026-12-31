@@ -1956,6 +1956,7 @@ final class MCPPage {
         }
         var elements: [[String: Any]] = []
         var budget = MCPSnapshotBudget(offset: offset, maxElements: maxElements)
+        var unreferenced = 0
         func emit(_ index: Int, depth: Int, allowedNodeIDs: Set<String>? = nil) throws {
             let nodes = trees[index]
             let suppressed = suppressedByTree[index]
@@ -1991,14 +1992,20 @@ final class MCPPage {
                                 row[key] = normalized
                             }
                         }
-                        if !Self.nonRefRoles.contains(role), let backend, let ref = references.reference(node: backend, document: document) {
-                            row["ref"] = ref
-                            refInfo.record(ref, role: role, name: label)
+                        var lostRef = false
+                        if !Self.nonRefRoles.contains(role), let backend {
+                            if let ref = references.reference(node: backend, document: document) {
+                                row["ref"] = ref
+                                refInfo.record(ref, role: role, name: label)
+                            } else {
+                                lostRef = true
+                            }
                         }
                         if let backend, crossSite.contains(backend) { row["crossSite"] = "Content of another site: use page_screenshot and x/y." }
                         let rowBytes = MCPSnapshotBudget.estimatedJSONBytes(of: row)
                         if budget.accept(rowBytes: rowBytes, role: role) {
                             elements.append(row)
+                            if lostRef { unreferenced += 1 }
                         }
                     }
                 }
@@ -2020,6 +2027,7 @@ final class MCPPage {
         var result: [String: Any] = ["url": frame["url"] ?? "", "elements": elements, "truncated": budget.cutoff != nil,
                                      "frames": frameCount, "contentTrust": "untrusted", "document": document]
         if let rootRef { result["rootRef"] = rootRef }
+        if let notice = MCPReferences.limitNotice(unreferenced: unreferenced) { result["refLimit"] = notice }
         if let reason = budget.cutoff { result["truncatedBy"] = reason.rawValue }
         if let nextOffset = budget.nextOffset { result["nextOffset"] = nextOffset }
         if let hint = budget.hint { result["hint"] = hint }
@@ -2128,6 +2136,7 @@ final class MCPPage {
         }
         let writes = networkLog.writes(after: before.network)
         if !writes.isEmpty { out["network"] = writes }
+        if let refLimit = rows["refLimit"] { out["refLimit"] = refLimit }
         if unsettled { out["unsettled"] = "The page was still busy 1.5 s after the action; read it again to be sure." }
         if let site = MCPSiteNotes.site(url), url != before.url, MCPSiteNotes.site(before.url) != site,
            let notes = cdp.notesPlace(site).flatMap({ MCPPage.notes(for: site, at: $0) }), !notes.isEmpty { out["notes"] = String(notes.prefix(1000)) }

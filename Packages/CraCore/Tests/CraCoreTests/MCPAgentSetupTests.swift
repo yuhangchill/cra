@@ -279,6 +279,28 @@ struct MCPAgentSetupTests {
         #expect(MCPAgentSetup.state(of: cra, in: other, format: .codexTOML) == .absent)
     }
 
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3183")) func codexLeavesInlineServerTablesAlone() {
+        for text in [
+            "mcp_servers = {}\n",
+            "model = \"x\"\nmcp_servers = { other = { command = \"npx\" } }\n",
+            "mcp_servers = { cra = { command = \"c\", args = [] } }\n",
+        ] {
+            let file = Data(text.utf8)
+            #expect(MCPAgentSetup.state(of: cra, in: file, format: .codexTOML) == .unreadable)
+            #expect(throws: MCPAgentSetupError.definedInline) { try MCPAgentSetup.adding(cra, to: file, format: .codexTOML) }
+            #expect(throws: MCPAgentSetupError.definedInline) { try MCPAgentSetup.removing("cra", from: file, format: .codexTOML) }
+        }
+    }
+
+    @Test func codexCanAddAlongsideDottedServersAndNestedSettings() throws {
+        for text in ["mcp_servers.other.command = \"npx\"\n", "[profiles.p]\nmcp_servers = {}\n"] {
+            let file = Data(text.utf8)
+            #expect(MCPAgentSetup.state(of: cra, in: file, format: .codexTOML) == .absent)
+            let added = try MCPAgentSetup.adding(cra, to: file, format: .codexTOML)
+            #expect(String(decoding: added, as: UTF8.self).contains("[mcp_servers.cra]"))
+        }
+    }
+
     @Test func codexReadsUpdatesAndRemovesCRLFConfigKeepingCRLF() throws {
         let crlf = { (text: String) in Data(text.replacingOccurrences(of: "\n", with: "\r\n").utf8) }
         let old = crlf("""

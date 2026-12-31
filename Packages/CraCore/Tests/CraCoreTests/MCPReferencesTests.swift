@@ -84,6 +84,7 @@ struct MCPReferencesTests {
         #expect(compactBytes == 4_039)
     }
     @Test func boundedWithoutEviction() {
+        #expect(MCPReferences.limit == 2000)
         var refs = MCPReferences()
         let first = refs.reference(node: 1, document: "doc")!
         for node in 2...2000 { #expect(refs.reference(node: node, document: "doc") != nil) }
@@ -94,6 +95,21 @@ struct MCPReferencesTests {
         #expect(refs.resolve(first, document: "doc") == 1)
         #expect(refs.reference(node: 1, document: "doc") == first)
         #expect(refs.reference(node: 2001, document: "next") != nil)
+    }
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3184")) func limitNoticeNamesCountLimitAndWayOut() throws {
+        #expect(MCPReferences.limitNotice(unreferenced: 0) == nil)
+        let one = try #require(MCPReferences.limitNotice(unreferenced: 1))
+        let many = try #require(MCPReferences.limitNotice(unreferenced: 100))
+        for (notice, count) in [(one, "1"), (many, "100")] {
+            #expect(notice.contains(count))
+            #expect(notice.contains("2000"))
+            #expect(notice.contains("limit"))
+            #expect(notice.contains("selector"))
+            #expect(notice.contains("x/y"))
+            #expect(notice.contains("reload"))
+        }
+        #expect(one.contains("1 element here has no ref"))
+        #expect(many.contains("100 elements here have no ref"))
     }
     @Test func expandedArguments() {
         #expect(MCPProtocol.validate(name: "page_click", arguments: ["tabId": "id", "ref": "e1"]))

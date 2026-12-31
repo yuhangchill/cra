@@ -21,7 +21,7 @@ which is off until then:
 
 Only Cra's own entry changes: the rest of the file, other servers and the entry's other keys
 (an `env`, a timeout) stay, and the file keeps its permissions (a link stays a link). A file Cra
-can't edit safely (JSON with comments, a Codex server written inline) is left alone, and the
+can't edit safely (JSON with comments, a Codex server or `mcp_servers` table written inline) is left alone, and the
 tile says so. A tile says **Added** when the entry runs this Cra, **Update** when it points at
 another copy or an older location (click to fix), and is dimmed when the agent isn't on this Mac.
 Right-click a tile to remove Cra again or show the file. CraDev adds itself as `cra-dev`.
@@ -235,7 +235,10 @@ or minimised windows and with Cra in the background:
   into a folder or after another tab; rename, mute, put to sleep or wake it; make a folder in a
   space's pinned section, rename it, or delete it. `folder_delete` refuses a folder that still holds
   tabs unless `moveTabsToToday=true`, which moves them to Today first, so an agent never archives
-  them; ⇧⌘T brings a deleted folder back. Live folders are changed only in Cra.
+  them; ⇧⌘T brings a deleted folder back. It also refuses a folder that contains a live folder at any
+  depth. `tab_move` refuses to move a tab in a split or to use a split pane as `after`. It refuses a
+  live folder or a folder inside one as `folder`, and a tab in a live folder as `after` unless both
+  tabs already have the same parent. Live folders are changed only in Cra.
   `folder` is a folder's name, its path as `tabs_list` shows it (`Clients / Work`) or its ID. A name
   several folders in the space have is refused with a list of their IDs, never guessed.
 
@@ -288,7 +291,9 @@ a target: ref, selector or x/y.`).
 
 `page_snapshot` returns the page's elements with refs. A ref points at one node and never moves
 to another: if the page replaces the node, the ref is stale and the tool says so; take a new
-snapshot. Big pages are cut off at 600 elements (or `maxElements`, 1–600) or 120,000 serialized bytes
+snapshot. Each document hands out at most 2000 refs; past that, rows come without `ref` and the
+reply (snapshot, `since` replies and an action's change report) carries `refLimit` saying how many
+and what to do (`selector` or x/y, or reload or navigate for fresh refs). Big pages are cut off at 600 elements (or `maxElements`, 1–600) or 120,000 serialized bytes
 (`truncated: true` with `truncatedBy: "elements"` or `"bytes"`, `totalMatched`, optional
 `omittedRoles` capped at 10 keys with the tail folded into `"other"`, and a matching `hint`;
 non-truncated responses omit `totalMatched` and `omittedRoles`).
@@ -457,7 +462,9 @@ held 8–25 ms with 6–30 ms gaps.
   more) during pointer movement before the button is pressed, Cra polls for up to 300 ms for two
   consecutive samples within 2 px and realigns once before clicking (stationary targets incur no
   extra delay; retries never happen after mouse press or during `page_drag`). A right-click reaches
-  the page's `contextmenu` handler, but no native menu opens over your screen.
+  the page's `contextmenu` handler, but no native menu opens over your screen. A ref in a
+  same-site iframe gets the same checks, including an element of the parent page drawn over the
+  iframe; a ref Cra can't find in a same-site frame fails instead of clicking where its box was.
 - **Typing** up to 100 pieces goes in key by key, so search boxes and autocompletes react as they
   would to you. Longer text, up to 20,000 characters, goes in as committed text per line, like a
   paste. `\n` is the Enter key: a new line in a textarea or editor, a submit in a one-line field.
@@ -477,7 +484,9 @@ held 8–25 ms with 6–30 ms gaps.
   on the way. A custom dropdown is typed into (a typeahead) or clicked open (a button), then the
   matching option clicked: only an option of the popup the control owns (`aria-controls`,
   `aria-owns`, `aria-activedescendant`), else the one list inside its component or on screen.
-  Several or no matches are refused with what's showing.
+  Several or no matches are refused with what's showing. As with a disabled `<option>`, Cra
+  refuses to click a custom option if it or an ancestor has `disabled`, `aria-disabled="true"`
+  or `inert`.
 - **Dialogs**: while a JavaScript dialog is open the page waits for it, so every other tool on
   that tab returns at once with the dialog's text, and `tabs_list` shows it. The click or key
   that opened one returns `dialog_opened`. Answer it with `page_dialog`.
@@ -509,6 +518,10 @@ accepted an action or that repeating it is safe. A call that ran past its time l
 (`structuredContent.error.code` is `timed_out`) may carry no `input`, and a lost connection
 gives no result at all: neither says whether input reached the page, so read it before
 trying again.
+
+On success, `structuredContent` also carries every field of the JSON text reply, including
+`changes` when present. In the text, `input` names the input path (such as `chromium` or
+`value`). In `structuredContent`, it holds the outcome described above.
 
 On tool errors, `structuredContent.error` gives a stable `code` across all tools (`tool_disabled`,
 `authorization`, `tab_unavailable`, `tab_busy`, `page_unavailable`, `reference_unavailable`,
@@ -581,12 +594,21 @@ tabs, windowless `page_download` transfers and `changes=false` do not set it. `c
   the one-based `step`, `tool`, `status`, zero-based `contentStart` and `contentCount`. A
   screenshot and its description occupy two items. A skipped step points to its “not run”
   line. The entry includes the tool's own `structuredContent` when present.
+  When a step's output appears in `content`, its entry carries `result` as in `cra --json page_batch`.
+  Cra strips the step prefix and parses each text block as JSON, keeping plain text as a string.
+  One block gives a single value, several give an array, and no text gives `null`. Images stay
+  in `content`. Skipped steps and intermediate steps omitted in compact mode have no `result`.
   `succeeded` and `failed` describe the tool reply. `unknown` marks a failed call interrupted
   in flight or an input error that explicitly reports an uncertain outcome. Both error
   statuses stop the batch. `not_run` marks steps skipped after a failure or cancellation.
   A failure alone says nothing about side effects. Inspect the page before repeating an
-  action. The index is absent if the whole request is refused before the batch starts or
-  adding it would take the response over the 1 MB message limit.
+  action. The index is absent if Cra refuses the request before the batch starts.
+  If the reply exceeds 1 MiB, Cra first drops each row's `result`, which repeats the text in
+  `content`. If that isn't enough, it tries sending all results without the index.
+  If they still don't fit, Cra restores the index and replaces images, largest first,
+  then text results, largest first, with a short note in each item's place until the
+  reply fits. Finally, if needed, Cra removes each tool's own `structuredContent` from
+  the index rows. When Cra omits content, the index always reports every step's status.
 - `page_network` starts capturing on its first list call — or before navigation when you pass
   `captureNetwork=true` to `tab_open` or `page_navigate` (Cra's own DevTools session; pages can't
   see it) — and returns the last 100 of up to 1,000 requests: monotonic `id`, method, redacted

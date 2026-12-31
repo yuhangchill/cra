@@ -1,0 +1,4 @@
+#3177  Tests/MCPInputTests.swift::checkFrameRefClickLandsInMainViewportPixels  e0827c7ff760
+#3177  Tests/MCPInputTests.swift::checkFrameRefIsRefusedWhenDisabled  29ca8056eb03
+#3177  Tests/MCPInputTests.swift::checkFrameRefThatNoFrameHoldsSendsNothing  596fbb49882a
+#3177  Tests/MCPInputTests.swift::checkFrameRefUnderAParentOverlayIsCovered  622e06b40e42

@@ -328,6 +328,21 @@ struct MCPCommandLineCompactTests {
         #expect(MCPCommandLineCompact.format(tool: "page_snapshot", text: onlyRolesRaw).contains("[omitted: button 5]"))
     }
 
+    @Test func pageSnapshotPrintsRefLimitNoticeWithAndWithoutLocalTruncation() throws {
+        let notice = "100 elements here have no ref: ref limit reached."
+        let many: [[String: Any]] = (1...300).map { i in
+            ["role": "link", "name": "Very descriptive catalog entry item number \(i) on page", "ref": "e-\(i)"]
+        }
+        let payload: [String: Any] = ["url": "https://example.com/big", "elements": many, "refLimit": notice]
+        let raw = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+        let localCut = MCPCommandLineCompact.format(tool: "page_snapshot", text: raw, argumentsJSON: #"{"tabId":"T1"}"#)
+        #expect(localCut.contains("[showing "))
+        #expect(localCut.contains("[\(notice)]"))
+        let full = MCPCommandLineCompact.format(tool: "page_snapshot", text: raw, argumentsJSON: #"{"tabId":"T1","maxElements":600}"#)
+        #expect(!full.contains("[showing "))
+        #expect(full.contains("[\(notice)]"))
+    }
+
     @Test func tabsSearchAppendsTruncationFooterWhenTruncated() {
         let truncated = #"""
         {"tabs":[{"id":"T1","title":"Docs","url":"https://example.com/docs","space":"Work"}],"count":12,"returned":1,"truncated":true}

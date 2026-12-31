@@ -22,6 +22,9 @@ public struct ExtensionStartUpPages: Sendable {
     /// When the person last used an extension in each profile folder.
     public private(set) var extensionUses: [String: Date] = [:]
 
+    /// What the extensions asked to open when they started, before a redirect or a closed tab (#3172).
+    private var seenAtStart: Set<String> = []
+
     public init(launchedAt: Date, hasNewExtension: Bool) {
         self.launchedAt = launchedAt
         self.hasNewExtension = hasNewExtension
@@ -31,17 +34,30 @@ public struct ExtensionStartUpPages: Sendable {
         profileLoads[folder] = date
     }
 
-    /// The person ran one of `profile`'s extensions: its toolbar button, popup or keyboard shortcut.
-    public mutating func extensionUsed(profile: String, at date: Date) {
+    /// The extension can open the tab from the space's profile or the selected tab's own container (#3175).
+    public mutating func extensionUsed(profile: String, container: TabContainer? = nil, at date: Date) {
         extensionUses[profile] = date
+        if let container { extensionUses[container.directoryName] = date }
     }
 
-    /// Whether to drop a page an extension in `profile` (its folder; nil off the record) opens at `now`.
-    /// `alreadyOpen`: a tab shows that address already, as a new extension's page opened before.
-    public func drops(profile: String?, at now: Date, alreadyOpen: Bool) -> Bool {
+    private func starting(profile: String?, at now: Date) -> Bool {
         let since = profile.flatMap { profileLoads[$0] } ?? launchedAt
         guard now.timeIntervalSince(since) < Self.window else { return false }
         if let profile, let used = extensionUses[profile], used.isAtOrAfter(since) { return false }
-        return !hasNewExtension || alreadyOpen
+        return true
+    }
+
+    /// Whether to drop a page an extension in `profile` (its folder, nil off the record) opens at `now`.
+    public func drops(profile: String?, at now: Date, alreadyOpen: Bool) -> Bool {
+        starting(profile: profile, at: now) && (!hasNewExtension || alreadyOpen)
+    }
+
+    /// A shared extension starts again in each container. Its welcome page may have moved on or closed
+    /// by then. Only a container checks earlier requests, and off-the-record pages stay out of them.
+    public mutating func drops(_ url: String, profile: String?, at now: Date, alreadyOpen: Bool) -> Bool {
+        guard hasNewExtension, let profile else { return drops(profile: profile, at: now, alreadyOpen: alreadyOpen) }
+        guard starting(profile: profile, at: now) else { return false }
+        let first = seenAtStart.insert(url).inserted
+        return alreadyOpen || (!first && ChromiumProfileFolder.isContainer(profile))
     }
 }

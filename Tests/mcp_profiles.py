@@ -46,6 +46,34 @@ for title, profile in (("Home", None), ("Work", work)):
         space[kind + "ContainerID"] = container
         sidebar["items"].append({"id": container, "children": [], "isUnread": False, "createdAt": space["createdAt"],
                                  "data": {"container": {"_0": {kind: {"spaceID": space_id}}}}})
+        if title == "Home" and kind == "pinned":
+            pinned = sidebar["items"][-1]
+            live_folder = str(uuid.uuid4()).upper()
+            live_tab = str(uuid.uuid4()).upper()
+            live_url = "https://github.com/example/app/pull/1"
+            pinned["children"].append(live_folder)
+            sidebar["items"].append({"id": live_folder, "parentID": container, "title": "Agent Live",
+                                     "children": [live_tab], "isUnread": False, "createdAt": space["createdAt"],
+                                     "data": {"folder": {}}, "liveFolder": {"source": "github"}})
+            sidebar["items"].append({"id": live_tab, "parentID": live_folder, "children": [], "isUnread": False,
+                                     "createdAt": space["createdAt"], "data": {"tab": {"_0": {
+                                         "url": live_url, "savedURL": live_url, "savedTitle": "Fix the thing",
+                                         "faviconKey": "github.com", "liveItemURL": live_url}}}})
+            parent, middle, live, ordinary_tab, nested_live_tab = [str(uuid.uuid4()).upper() for _ in range(5)]
+            pinned["children"].append(parent)
+            for identity, owner, name, children in ((parent, container, "Agent Parent", [ordinary_tab, middle]),
+                                                    (middle, parent, "Agent Middle", [live]),
+                                                    (live, middle, "Agent Nested Live", [nested_live_tab])):
+                sidebar["items"].append({"id": identity, "parentID": owner, "title": name, "children": children,
+                                         "isUnread": False, "createdAt": space["createdAt"], "data": {"folder": {}}})
+            sidebar["items"][-1]["liveFolder"] = {"source": "github"}
+            for identity, owner, name, address in ((ordinary_tab, parent, "Saved", "https://example.test/saved"),
+                                                   (nested_live_tab, live, "Pull request", "https://github.com/example/app/pull/53")):
+                tab = {"url": address, "savedURL": address, "savedTitle": name, "faviconKey": address.split("/")[2]}
+                if owner == live:
+                    tab["liveItemURL"] = address
+                sidebar["items"].append({"id": identity, "parentID": owner, "children": [], "isUnread": False,
+                                         "createdAt": space["createdAt"], "data": {"tab": {"_0": tab}}})
     sidebar["spaceOrder"].append(space_id)
     sidebar["spaces"].append(space)
 (data / "sidebar.json").write_text(json.dumps(sidebar))
@@ -178,6 +206,28 @@ try:
     value(agent.tool("site_notes", action="set", tabId=office, text="shared notes"))
     check("under All profiles notes stay in the shared folder", any(p.suffix == ".md" for p in (data / "Notes").iterdir()))
     check("under All profiles Claude in Chrome's host is linked", eventually(claude_host.exists))
+
+    before = listed()[home]
+    for target in ({"folder": "Agent Live"}, {"after": live_tab}):
+        response = agent.tool("tab_move", tabId=home, **target)
+        row = listed()[home]
+        expected = "is a live folder; change it in Cra." if "folder" in target else "live folder"
+        check("tab_move refuses a live folder as " + next(iter(target)),
+              expected in (failure(response) or "") and "folder" not in row
+              and (row["section"], row["space"]) == (before["section"], before["space"]), [response, row])
+
+    def locations():
+        tabs = listed()
+        return [(tabs[key]["space"], tabs[key]["section"], tabs[key]["folder"]) for key in (ordinary_tab, nested_live_tab)]
+
+    before = locations()
+    for name, arguments in (("Agent Parent", {}), ("Agent Parent", {"moveTabsToToday": True}),
+                            ("Agent Middle", {"moveTabsToToday": True})):
+        response = agent.tool("folder_delete", folder=name, **arguments)
+        check(f"folder_delete refuses {name} with {arguments}",
+              "Agent Nested Live, a live folder; change it in Cra." in (failure(response) or ""), response)
+    after = locations()
+    check("folder_delete leaves both tabs in their folders", after == before and all(row[1] != "today" for row in after), after)
 
     command("cra://debug?mcpProfile=off&profile=all")
     eventually(lambda: "profiles" in saved())

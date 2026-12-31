@@ -74,6 +74,12 @@ public enum MCPInputOutcome: String {
             if code == .inputFailed { target?.add(to: &input) }
         }
         structured["input"] = input
+        if result["isError"] as? Bool != true,
+           let content = result["content"] as? [[String: Any]], content.count == 1,
+           content[0]["type"] as? String == "text", let text = content[0]["text"] as? String,
+           let report = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+            structured.merge(report) { existing, _ in existing }
+        }
         result["structuredContent"] = structured
         if result["isError"] as? Bool == true {
             return MCPError.adding(to: result, code: MCPError.Code(code), setting: setting, reason: reason,

@@ -44,6 +44,10 @@ enum MCPInputTests {
         await checkChooserPreservesFilesWhenSetFileInputFilesThrows()
         await checkChooserPreservesFilesWhenCancelledAfterSetFileInputFiles()
         await checkChooserFrameRefusalDoesNotStage()
+        await checkFrameRefIsRefusedWhenDisabled()
+        await checkFrameRefClickLandsInMainViewportPixels()
+        await checkFrameRefUnderAParentOverlayIsCovered()
+        await checkFrameRefThatNoFrameHoldsSendsNothing()
         await checkFillAcceptsANumberFieldThatWritesItsNumberAnotherWay()
         await checkANumberFieldThatKeepsEveryKeyTakesItsNumber()
         if !failures.isEmpty {
@@ -937,6 +941,108 @@ enum MCPInputTests {
         expect(discardedCalls.isEmpty, "frame chooser refusal must NEVER call discardUploads")
         expect(!browser.calls.contains { $0.method == "Page.setInterceptFileChooserDialog" },
                "frame chooser refusal must NEVER intercept choosers")
+    }
+
+    /// A ref of a same-site child frame: the main world can't resolve it, the child's world can. The frame's own
+    /// inspection answers `inspection`; its owner's content box starts at (150, 127); the parent's hit test at the
+    /// translated point finds the overlay, not the owner, when `overlay`.
+    @MainActor
+    private static func frameRefBrowser(inspection: [String: Any], overlay: Bool = false, childResolves: Bool = true) -> CraBrowser {
+        let browser = CraBrowser()
+        let counts = ["pointerdown": 1, "mousedown": 1, "pointerup": 1, "mouseup": 1, "click": 1]
+        var resolveAttempts = 0
+        browser.handler = { method, params in
+            switch method {
+            case "Page.getFrameTree":
+                return (json(["frameTree": ["frame": ["id": "frame-1", "loaderId": "loader-1"], "childFrames": [["frame": ["id": "child-1", "loaderId": "loader-child"]]]]]), nil)
+            case "Page.createIsolatedWorld":
+                return (json(["executionContextId": params["frameId"] as? String == "child-1" ? 8 : 7]), nil)
+            case "DOM.resolveNode":
+                resolveAttempts += 1
+                // The overlay is a node of the parent document: the frame's world can't resolve it.
+                if resolveAttempts == 1 || !childResolves { return (nil, "Node cannot be found in the current context") }
+                return (json(["object": ["objectId": "obj-frame-node"]]), nil)
+            case "DOM.describeNode":
+                return (json(["node": ["backendNodeId": 99]]), nil)
+            case "DOM.getFrameOwner":
+                return (json(["backendNodeId": 50]), nil)
+            case "DOM.getBoxModel":
+                return (json(["model": ["content": [150.0, 127.0, 750.0, 127.0, 750.0, 427.0, 150.0, 427.0]]]), nil)
+            case "Runtime.callFunctionOn":
+                let fn = params["functionDeclaration"] as? String ?? ""
+                if fn.contains("this.stop") { return (json(["result": ["value": true]]), nil) }
+                // The parent document's hit test at the translated point: 1 the frame's owner, 2 something else.
+                if fn.contains("el === this") { return (json(["result": ["value": overlay ? 2 : 1]]), nil) }
+                if fn == "function(){return this.counts}" { return (json(["result": ["value": counts]]), nil) }
+                if fn.contains("expandedChanged") { return (json(["result": ["value": ["counts": counts]]]), nil) }
+                if fn.contains("gone:") { return (json(["result": ["value": ["gone": false, "pressed": true]]]), nil) }
+                if (params["arguments"] as? [[String: Any]])?.count == 3 { return (json(["result": ["value": inspection]]), nil) }
+                return (json(["result": ["objectId": "obj-frame-state"]]), nil)
+            case "Runtime.evaluate":
+                return (json(["result": ["value": 1]]), nil)
+            default:
+                return ("{}", nil)
+            }
+        }
+        return browser
+    }
+
+    private static func frameInspection(x: Double = 10, y: Double = 20) -> [String: Any] {
+        ["x": x, "y": y, "hasHitPoint": true, "covered": false, "inViewport": true,
+         "counts": [String: Int](), "kind": "none", "editable": false, "value": "", "multiline": false,
+         "focused": false, "src": "", "inputType": "", "autocomplete": "", "autofilled": false]
+    }
+
+    @MainActor
+    private static func frameInput(_ browser: CraBrowser) -> MCPInput {
+        MCPInput(browser: browser, position: CGPoint(x: 10, y: 10), reference: (99, "loader-1"), canContinue: { true })
+    }
+
+    private static func inputEvents(in browser: CraBrowser, type: String? = nil) -> [CraBrowser.Call] {
+        browser.calls.filter { ($0.method == "Input.dispatchMouseEvent" || $0.method == "Input.dispatchKeyEvent") && (type == nil || $0.params["type"] as? String == type) }
+    }
+
+    // promise: #3177
+    @MainActor
+    private static func checkFrameRefIsRefusedWhenDisabled() async {
+        let browser = frameRefBrowser(inspection: ["reason": "disabled", "message": "Error: Target is disabled or inert."])
+        let result = await frameInput(browser).run(name: "page_click", arguments: ["ref": "e1"])
+        expect(result["isError"] as? Bool == true, "a disabled ref in a frame must fail, got: \(resultText(from: result))")
+        expect(resultText(from: result).contains("disabled or inert"), "a disabled ref in a frame must say so, got: \(resultText(from: result))")
+        expect(inputEvents(in: browser).isEmpty, "a disabled ref in a frame must get no input, got \(inputEvents(in: browser).count) events")
+    }
+
+    // promise: #3177
+    @MainActor
+    private static func checkFrameRefClickLandsInMainViewportPixels() async {
+        let browser = frameRefBrowser(inspection: frameInspection())
+        let result = await frameInput(browser).run(name: "page_click", arguments: ["ref": "e1"])
+        expect(result["isError"] as? Bool != true, "a click on a frame ref must succeed, got: \(resultText(from: result))")
+        expect(!resultText(from: result).contains("doesn't count"), "a checked frame click must not carry the uncounted-frame note, got: \(resultText(from: result))")
+        expect(resultText(from: result).contains("\"click\":1"), "a frame click reports the frame's own trusted events, got: \(resultText(from: result))")
+        let pressed = inputEvents(in: browser, type: "mousePressed")
+        expect(pressed.count == 1 && (pressed.first?.params["x"] as? NSNumber)?.doubleValue == 160 && (pressed.first?.params["y"] as? NSNumber)?.doubleValue == 147,
+               "a frame point (10, 20) in a frame at (150, 127) must press at (160, 147), got \(pressed.map { $0.params })")
+    }
+
+    // promise: #3177
+    @MainActor
+    private static func checkFrameRefUnderAParentOverlayIsCovered() async {
+        let browser = frameRefBrowser(inspection: frameInspection(), overlay: true)
+        let result = await frameInput(browser).run(name: "page_click", arguments: ["ref": "e1"])
+        expect(result["isError"] as? Bool == true, "a frame ref under a parent element must fail, got: \(resultText(from: result))")
+        expect(resultText(from: result).contains("covered by another element"), "a frame ref under a parent element must be covered, got: \(resultText(from: result))")
+        expect(inputEvents(in: browser, type: "mousePressed").isEmpty, "a covered frame ref must get no press")
+    }
+
+    // promise: #3177
+    @MainActor
+    private static func checkFrameRefThatNoFrameHoldsSendsNothing() async {
+        let browser = frameRefBrowser(inspection: frameInspection(), childResolves: false)
+        let result = await frameInput(browser).run(name: "page_click", arguments: ["ref": "e1"])
+        expect(result["isError"] as? Bool == true, "a frame ref no same-site frame holds must fail, got: \(resultText(from: result))")
+        expect(resultText(from: result).contains("Stale or unreachable ref"), "an unreachable frame ref must say so, got: \(resultText(from: result))")
+        expect(inputEvents(in: browser).isEmpty, "an unreachable frame ref must not fall back to raw x/y input")
     }
 
     /// page_fill (or `tool`) of an empty number field whose page answers "9" with `value` and `valueNow`, `after` readings

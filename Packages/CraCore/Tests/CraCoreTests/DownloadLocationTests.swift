@@ -155,6 +155,42 @@ struct DownloadLocationTests {
         #expect(asking.asksWhereToSave(saveAs: false))
     }
 
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3162"))
+    func aNumberFitsInALongDownloadName() {
+        let base = String(repeating: "x", count: 251)
+        let name = base + ".bin"
+        #expect(DownloadFileName.unique(name, in: downloads) { _ in false }.lastPathComponent == name)
+        let taken = Set([name] + (1...9).map { "\(base.prefix(247)) (\($0)).bin" })
+        let tenth = DownloadFileName.unique(name, in: downloads) { taken.contains(($0 as NSString).lastPathComponent) }
+        #expect(tenth.lastPathComponent == "\(base.prefix(246)) (10).bin")
+        #expect(tenth.deletingLastPathComponent() == downloads)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3162"))
+    func aDownloadNumberKeepsWholeCharacters() {
+        for (name, numbered) in [
+            (String(repeating: "e\u{301}", count: 125) + ".txt", String(repeating: "é", count: 123) + " (1).txt"),
+            (String(repeating: "💼", count: 127), String(repeating: "💼", count: 125) + " (1)"),
+            (String(repeating: "a", count: 246) + "👩‍💻.pdf", String(repeating: "a", count: 246) + " (1).pdf"),
+            ("a." + String(repeating: "b", count: 253), "a." + String(repeating: "b", count: 249) + " (1)"),
+        ] {
+            let file = DownloadFileName.unique(name, in: downloads) { $0 == downloads.appendingPathComponent(name).path }
+            #expect(file.lastPathComponent == numbered)
+        }
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3162"))
+    func anOversizedSuggestionChecksTheNameThatFits() {
+        let long = String(repeating: "a", count: 280)
+        let first = DownloadFileName.unique(long + ".pdf", in: downloads) { _ in false }
+        #expect(first.lastPathComponent == "\(long.prefix(251)).pdf")
+        let second = DownloadFileName.unique(long + ".pdf", in: downloads) { $0 == first.path }
+        #expect(second.lastPathComponent == "\(long.prefix(247)) (1).pdf")
+        let oneCharacter = "e" + String(repeating: "\u{301}", count: 260)
+        let fallback = DownloadFileName.unique(oneCharacter + ".pdf", in: downloads) { _ in false }
+        #expect(fallback.lastPathComponent == "download.pdf")
+    }
+
     @Test func takenNamesGetANumber() {
         let taken: Set = ["/Users/me/Downloads/a.zip", "/Users/me/Downloads/a (1).zip", "/Users/me/Downloads/README"]
         #expect(DownloadFileName.unique("a.zip", in: downloads) { taken.contains($0) }.lastPathComponent == "a (2).zip")

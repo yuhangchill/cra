@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frame checks inner</title>
+<body style="margin:0;font:13px system-ui">
+<button id="under" style="position:absolute;left:10px;top:10px;width:120px;height:30px">Under cover</button>
+<button id="dis" disabled style="position:absolute;left:10px;top:60px;width:120px;height:30px">Disabled pay</button>
+<button id="enter" style="position:absolute;left:10px;top:110px;width:120px;height:30px">Count</button>
+<input id="long" aria-label="long" value="abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ" style="position:absolute;left:10px;top:160px;width:300px">
+<input id="max" aria-label="short" maxlength="3" style="position:absolute;left:10px;top:200px;width:120px">
+<script>
+  window.n = 0;
+  for (const id of ['under', 'dis', 'enter']) document.getElementById(id).addEventListener('click', () => { window.n++; });
+</script>
+</body>

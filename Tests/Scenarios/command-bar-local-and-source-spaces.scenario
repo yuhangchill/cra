@@ -1,0 +1,11 @@
+# promise: #3160
+# A space in the local path or inside the source address still selects an address.
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"searchSuggestions":false,"searchEngine":"duckduckgo"}
+cra://open?url=${PAGE}
+expect-log loaded 127\.0\.0\.1
+cra://commandbar?query=file:/tmp/Project%20notes.pdf
+until-log cra://debug?commandBarRows=file command bar rows file: .*selected=0 other:file:/tmp/Project%20notes\.pdf
+cra://dismiss
+cra://commandbar?query=View-Source%3A${PAGE}?n=two%20words
+until-log cra://debug?commandBarRows=source command bar rows source: .*selected=0 other:view-source:http://127\.0\.0\.1:\d+/page\.html\?n=two%20words
+cra://dismiss

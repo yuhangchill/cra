@@ -8,7 +8,16 @@ public struct MCPReferences {
     private let prefix = String(UUID().uuidString.prefix(8)).lowercased()
     private var nodes: [String: Int] = [:]
     private var refs: [Int: String] = [:]
+    /// Live refs allowed per document; past it `reference` returns nil and never evicts.
+    public static let limit = 2000
     public init() {}
+
+    /// Tells the agent why rows came without a ref; nil when none were lost.
+    public static func limitNotice(unreferenced: Int) -> String? {
+        guard unreferenced > 0 else { return nil }
+        let rows = unreferenced == 1 ? "1 element here has" : "\(unreferenced) elements here have"
+        return "\(rows) no ref: Cra hands out at most \(limit) refs per document (ref limit reached). Target them with selector or x/y from page_screenshot, or reload or navigate for fresh refs."
+    }
 
     public mutating func reference(node: Int, document: String) -> String? {
         if self.document != document {
@@ -16,7 +25,7 @@ public struct MCPReferences {
             nodes.removeAll(); refs.removeAll()
         }
         if let ref = refs[node] { return ref }
-        guard nodes.count < 2000 else { return nil }
+        guard nodes.count < Self.limit else { return nil }
         sequence += 1
         let ref = "e-\(prefix)-\(sequence)"
         nodes[ref] = node; refs[node] = ref

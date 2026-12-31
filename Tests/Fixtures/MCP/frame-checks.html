@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frame checks</title>
+<body style="margin:0;font:13px system-ui">
+<!-- The frame sits away from the page's origin, with a border: its content starts at (157, 127). -->
+<iframe id="f" src="frame-checks-inner.html" style="position:absolute;left:150px;top:120px;border:7px solid #ccc;width:600px;height:300px"></iframe>
+<!-- Covers the frame's first button: a parent-page element the frame's own hit test can't see. -->
+<div id="cover" style="position:fixed;left:157px;top:127px;width:160px;height:60px;z-index:5;background:rgba(255,0,0,.3)">Cover</div>
+<script>
+  window.cover = 0;
+  document.getElementById('cover').addEventListener('click', () => { window.cover++; });
+</script>
+</body>

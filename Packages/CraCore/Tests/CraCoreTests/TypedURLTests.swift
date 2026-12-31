@@ -277,6 +277,21 @@ struct TypedURLTests {
         #expect(!TypedURL.looksLikeURL("file:///a b", filePaths: false))
     }
 
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3160"), arguments: [
+        ("file:/tmp/Project notes.pdf", "file:/tmp/Project%20notes.pdf"),
+        ("FILE://localhost/tmp/My%20File 2", "file://localhost/tmp/My%20File%202"),
+        ("View-Source:https://example.com/a b?q=x y#z", "view-source:https://example.com/a%20b?q=x%20y#z"),
+        ("view-source:http://[::1]:8080/?q=two words", "view-source:http://[::1]:8080/?q=two%20words"),
+        ("file:some words", nil), ("file://server/share notes", nil),
+        ("view-source:https://example.com is down", nil), ("view-source:https:///a b", nil),
+        ("view-source:two words", nil), ("view-source:view-source:https://example.com/a b", nil),
+    ] as [(String, String?)])
+    func spacesInLocalFileAndSourceAddresses(input: String, url: String?) {
+        #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == url)
+        #expect(TypedURL.pinnedDestination(input) == url)
+        if input.lowercased().hasPrefix("file:") { #expect(!TypedURL.looksLikeURL(input, filePaths: false)) }
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/3130"), arguments: [
         ("ABOUT:blank", "about:blank"), ("View-Source:https://example.com/Ab", "view-source:https://example.com/Ab"),
         ("DATA:text/plain,Hello", "data:text/plain,Hello"), ("File:/tmp/Test", "file:/tmp/Test"), ("FILE:///tmp/Test", "file:///tmp/Test"),

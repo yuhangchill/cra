@@ -579,6 +579,15 @@ final class LittleWindow: NSPanel {
         nextResponder?.tryToPerform(#selector(cancelOperation(_:)), with: sender)
     }
 
+    private var stripPress = TitleStripPress()
+
+    /// The same empty part that moves the window, using the location of this press.
+    private func emptyStrip(at point: NSPoint) -> Bool {
+        guard let frameView = contentView?.superview,
+              let bar = frameView.hitTest(frameView.convert(point, from: nil)) as? LittleToolbarView else { return false }
+        return bar.isOverControl?(bar.convert(point, from: nil)) == false
+    }
+
     /// A non-activating panel takes clicks without bringing Cra forward; a window brings it. Also once it is an ordinary
     /// panel on a desktop (#581): a click comes the same way as before then (#641).
     override func sendEvent(_ event: NSEvent) {
@@ -606,6 +615,16 @@ final class LittleWindow: NSPanel {
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type), !isKeyWindow, canBecomeKey,
            NSApp.isActive, NSApp.keyWindow?.parent === self {
             makeKey()
+        }
+        // AppKit starts a background drag before the empty strip sees mouseDown (#3170).
+        // Take only the second press and its release, as the browser window does.
+        switch event.type {
+        case .leftMouseDown:
+            let takes = event.clickCount == 2 && emptyStrip(at: event.locationInWindow)
+            if stripPress.keeps(.press(takenByStrip: takes)) { performTitleDoubleClickAction(); return }
+        case .leftMouseDragged: if stripPress.keeps(.drag) { return }
+        case .leftMouseUp: if stripPress.keeps(.release) { return }
+        default: break
         }
         (windowController as? LittleWindowController)?.activatePageForContextMenu(event)
         super.sendEvent(event)

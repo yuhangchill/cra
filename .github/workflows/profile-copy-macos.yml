@@ -27,6 +27,7 @@ jobs:
       - name: Swift and lint
         run: |
           swift --version
+          python3 -I scripts/promises.py
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
           python3 -I scripts/settings-index.py --check
@@ -43,7 +44,7 @@ jobs:
           export CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets"
           scripts/test-dialogs.sh
           for mode in light dark; do
-            for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete profile-restart; do
+            for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete; do
               test -s "$CRA_DIALOG_SNAPSHOTS/$view-$mode.png"
             done
           done
@@ -116,7 +117,7 @@ jobs:
           "$NATIVE_TESTS/DialogTests.app/Contents/MacOS/DialogTests"
           "$NATIVE_TESTS/page-dialog-sheet-tests"
           for mode in light dark; do
-            for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete profile-restart; do
+            for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete; do
               test -s "$CRA_DIALOG_SNAPSHOTS/$view-$mode.png"
             done
           done
@@ -190,5 +191,7 @@ jobs:
           sw_vers
           test "$(sw_vers -productVersion | cut -d. -f1)" = 27
           xcodebuild -version
+      - name: Run the project test suite
+        run: scripts/test.sh
       - name: CraCore, harnesses and coverage
-        run: scripts/coverage.py --base 5207fb7604400b385d4fe44f7a7dbc7115b83647
+        run: scripts/coverage.py --base 37636f4130bf2276f10171463f3c07fa64e957e5

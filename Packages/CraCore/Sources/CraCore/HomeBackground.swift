@@ -11,7 +11,7 @@ public struct HomeBackground: Codable, Equatable, Hashable, Sendable {
         /// The Background menu's title for it.
         public var title: String {
             switch self {
-            case .none: L10n.tr("None")
+            case .none: L10n.lookup(L10n.key("None (background)"), english: L10n.tr("None"))
             case .sand: L10n.tr("Sand")
             case .ribbons: L10n.tr("Ribbons")
             case .dusk: L10n.tr("Dusk")

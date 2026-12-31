@@ -74,12 +74,28 @@ public enum DownloadFileName {
     }
 
     public static func unique(_ suggested: String, in folder: URL, exists: (String) -> Bool) -> URL {
-        let name = sanitized(suggested)
-        var dest = folder.appendingPathComponent(name)
-        let base = dest.deletingPathExtension().lastPathComponent, ext = dest.pathExtension
+        let file = folder.appendingPathComponent(sanitized(suggested))
+        let name = file.lastPathComponent, ext = file.pathExtension
+
+        // Count the name as Foundation writes it on the Mac, including the number (#3162).
+        func candidate(_ number: String) -> URL {
+            let room = 255 - number.utf16.count
+            if number.isEmpty && name.utf16.count <= room { return file }
+            let tail = ext.isEmpty || ext.utf16.count + 1 >= room ? "" : "." + ext
+            let limit = room - tail.utf16.count
+            var left = limit
+            let stem = name.dropLast(tail.count).prefix { character in
+                left -= character.utf16.count
+                return left >= 0
+            }
+            let prefix = stem.isEmpty ? "download".prefix(limit) : stem
+            return folder.appendingPathComponent("\(prefix)\(number)\(tail)")
+        }
+
+        var dest = candidate("")
         var n = 1
         while exists(dest.path) {
-            dest = folder.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            dest = candidate(" (\(n))")
             n += 1
         }
         return dest

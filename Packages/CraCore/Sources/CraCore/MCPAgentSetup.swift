@@ -68,7 +68,7 @@ public enum MCPEntryState: Sendable, Equatable {
 public enum MCPAgentSetupError: Error, Equatable {
     case notAnObject
     case serversNotAnObject
-    /// Codex has the server as dotted keys or an inline table, which Cra doesn't rewrite.
+    /// Codex uses dotted keys for the server or an inline table for the server or all servers.
     case definedInline
 }
 
@@ -318,7 +318,7 @@ public enum MCPAgentSetup {
         return headers[i].line..<end
     }
 
-    /// `cra = { … }` or `cra.command = …` under `[mcp_servers]`, or `mcp_servers.cra…` at the top.
+    /// `cra = { … }` or `cra.command = …` under `[mcp_servers]`, or `mcp_servers = { … }` or `mcp_servers.cra…` at the top level.
     private static func hasInlineDefinition(_ name: String, _ lines: [String]) -> Bool {
         var table = ""
         let headers = Dictionary(uniqueKeysWithValues: tomlHeaders(lines).map { ($0.line, $0.name) })
@@ -329,6 +329,7 @@ public enum MCPAgentSetup {
             } ?? []
             guard raw.contains("=") else { continue }
             if table == "mcp_servers", key.first == name { return true }
+            if table.isEmpty, key == ["mcp_servers"] { return true }
             if table.isEmpty, key.count > 1, key[0] == "mcp_servers", key[1] == name { return true }
         }
         return false

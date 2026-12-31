@@ -3,10 +3,10 @@ import CraEngine
 import SwiftUI
 
 /// Arc's Profiles tab (Arc 1.172.2, GitHub #372): a line on what a profile is, the list of profiles on the left
-/// ("Your Profiles", how many Spaces use each, + −, rename and duplicate under it) and the chosen profile's cards on the right:
+/// ("Your Profiles", how many Spaces use each, + − and rename under it) and the chosen profile's cards on the right:
 /// its search engine, how long tabs stay before they are archived, the app "New …" documents open in (#375), where
 /// downloads go, and "Your Data and Settings", which open Chromium's pages for that profile. Arc only deletes profiles no space uses, and never Default.
-/// Cra adds the search engines added for every profile, the website languages and "Rebuild from Arc…" to the right-hand cards.
+/// Cra adds Duplicate beside Rename, the search engines added for every profile, the website languages and "Rebuild from Arc…" to the right-hand cards.
 struct ProfilesPane: View {
     let nav: SettingsNavigation
     let actions: SettingsActions
@@ -15,7 +15,7 @@ struct ProfilesPane: View {
     @State private var selected: UUID?
     @State private var copyRequest: ProfileCopyRequest?
     @State private var copying = false
-    @State private var copyResult: ProfileCopyImport.Result?
+    @State private var copyFailures: [String] = []
     /// Bumped when the spell check switch writes Chromium's pref, so the row reads it again (#715).
     @State private var spellCheckChanges = 0
     /// Bumped when the search engine menu writes Chromium's pref, so the lines under it are read again (#2481).
@@ -39,7 +39,7 @@ struct ProfilesPane: View {
         .padding(.horizontal, SettingsMetrics.paneInset)
         .padding(.top, SettingsMetrics.paneTop)
         .padding(.bottom, SettingsMetrics.paneBottom)
-        .sheet(item: $copyRequest, onDismiss: showCopyResult) { request in
+        .sheet(item: $copyRequest, onDismiss: showCopyFailure) { request in
             ProfileCopySheet(request: request, taken: [store.profileName(nil)] + store.profiles.map(\.name),
                              available: request.source == nil || store.profile(request.source) != nil) { name, options in
                 guard !copying else { return }
@@ -395,22 +395,15 @@ struct ProfilesPane: View {
         let plan = options.extensions
             ? ExtensionStore.shared.prepareCopy(source: folder, target: target, list: request.review, selection: options.extensionIDs)
             : ProfileCopyImport(source: folder, target: target)
-        copyResult = await Task.detached(priority: .userInitiated) {
+        copyFailures = await Task.detached(priority: .userInitiated) {
             plan.run(passwords: options.passwords, signIns: options.signIns)
         }.value
     }
 
-    private func showCopyResult() {
-        guard let result = copyResult else { return }
-        copyResult = nil
-        guard let dialog = AppDialog.profileCopyResult(restart: result.restart, failed: result.failed) else { return }
-        let response = dialog.runModal()
-        guard result.restart, response == .alertFirstButtonReturn else { return }
-        DispatchQueue.main.async {
-            guard let app = NSApp.delegate as? AppDelegate,
-                  !DownloadHistory.shared.hasRunningDownloads || app.confirmQuitCancellingDownloads() else { return }
-            app.relaunch()
-        }
+    private func showCopyFailure() {
+        defer { copyFailures = [] }
+        guard let dialog = AppDialog.profileCopyFailure(copyFailures), let window = AppDialog.parentWindow else { return }
+        dialog.present(over: window) { _ in }
     }
 
     private func rename(_ id: UUID?) {

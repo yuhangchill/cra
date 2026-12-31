@@ -672,24 +672,18 @@ enum DialogTests {
         let request = ProfileCopyRequest(source: nil, name: "Studio", review: list(3), hasContainers: true)
         let appearance = NSApp.appearance
         defer { NSApp.appearance = appearance }
-        expect(AppDialog.profileCopyResult(restart: false, failed: []) == nil, "no prompt for a finished copy")
-        let failure = AppDialog.profileCopyResult(restart: false, failed: ["History"])
-        expect(failure?.actions.buttons.count == 1 && failure?.message.contains("History") == true,
-               "an incomplete copy without staged data offers only acknowledgement")
+        expect(AppDialog.profileCopyFailure([]) == nil, "a successful copy closes silently, even with data waiting for launch")
+        let failure = AppDialog.profileCopyFailure(["Extensions"])
+        expect(failure?.actions.buttons.count == 1 && failure?.message.contains("Extensions") == true,
+               "an incomplete copy names the missing data and offers only acknowledgement")
         for dark in [true, false] {
             NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let mode = dark ? "dark" : "light"
             let delete = AppDialog.profileDeletion("Studio Copy")
             expect(delete.actions.buttons.map(\.role) == [.destructive, .cancel], "profile deletion keeps the destructive confirmation")
-            guard let restart = AppDialog.profileCopyResult(restart: true, failed: []) else { fatalError("Restart prompt missing") }
-            expect(restart.actions.keyOutcome(keyCode: 36, modifiers: 0, hasMarkedText: false) == .swallow,
-                   "a second Return cannot restart Cra")
-            expect(restart.actions.keyOutcome(keyCode: 53, modifiers: 0, hasMarkedText: false) == .press(1),
-                   "Escape defers the restart")
             if let directory {
                 let folder = URL(fileURLWithPath: directory, isDirectory: true)
                 try snapshot(delete, name: "profile-delete-" + mode, in: folder)
-                try snapshot(restart, name: "profile-restart-" + mode, in: folder)
             }
             let toolbar = ProfileToolbar(name: "Studio", deleteHelp: "Delete “Studio”…", canDelete: true,
                                          hairline: Color.primary.opacity(0.1), create: {}, delete: {}, rename: {}, duplicate: {})

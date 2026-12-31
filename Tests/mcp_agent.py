@@ -899,6 +899,27 @@ try:
     check("same-site iframe click by ref", eventually(lambda: "frame click trusted=true" in events(tab)))
     value(client.tool("page_type", tabId=tab, ref=ref("Frame input"), text="in frame"))
     check("same-site iframe typing by ref", eventually(lambda: "frame input=in frame" in events(tab)))
+    # The same checks as the main document, for refs in a same-site frame placed away from the origin, one element
+    # of it under a parent-page overlay (bug-hunt rows 2a-2e).
+    frame_tab = value(client.tool("tab_open", url=url + "/frame-checks.html"))["tabId"]
+    frame_refs = {}
+    def frame_ref(name):
+        if name not in frame_refs:
+            elements = value(client.tool("page_snapshot", tabId=frame_tab, interactive=True))["elements"]
+            frame_refs.update({e.get("name"): e["ref"] for e in elements if e.get("ref")})
+        return frame_refs[name]
+    eventually(lambda: frame_ref("Count"))
+    inner = lambda expression: js(frame_tab, "document.getElementById('f').contentWindow." + expression)
+    clicks = lambda: (js(frame_tab, "window.cover"), inner("n"))
+    check("a disabled button in a same-site frame is refused", "disabled or inert" in (failure(client.tool("page_click", tabId=frame_tab, ref=frame_ref("Disabled pay"))) or "") and clicks() == (0, 0), clicks())
+    check("a frame button under a parent-page overlay is refused", "covered by another element" in (failure(client.tool("page_click", tabId=frame_tab, ref=frame_ref("Under cover"))) or "") and clicks() == (0, 0), clicks())
+    check("Enter on an unfocused frame button is refused", "unfocused non-editable" in (failure(client.tool("page_press", tabId=frame_tab, ref=frame_ref("Count"), key="Enter")) or "") and clicks() == (0, 0), clicks())
+    value(client.tool("page_type", tabId=frame_tab, ref=frame_ref("long"), text="X"))
+    check("typing into a pre-filled frame input appends", inner("document.getElementById('long').value") == "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJX")
+    check("a frame input's readback catches a rejected edit", "differs from the requested edit" in (failure(client.tool("page_fill", tabId=frame_tab, ref=frame_ref("short"), text="abcdef")) or ""))
+    counted = value(client.tool("page_click", tabId=frame_tab, ref=frame_ref("Count")))
+    check("a ref click in a frame at an offset lands once and is counted", clicks() == (0, 1) and counted["trustedEvents"].get("click", 0) >= 1 and "doesn't count" not in counted.get("note", ""), counted)
+    value(client.tool("tab_close", tabId=frame_tab))
     js(tab, "window.events = []")
     frame = js(tab, "(() => { const f = document.getElementById('cross'); f.scrollIntoView({block:'center'}); const r = f.getBoundingClientRect(); return [r.left, r.top]; })()")
     at = value(client.tool("page_click", tabId=tab, x=frame[0] + 40, y=frame[1] + 15))
@@ -1185,6 +1206,7 @@ try:
     opened = value(panel)
     check("the outcome survives adding changes", panel["result"]["structuredContent"]["input"] ==
           {"status": "completed", "dispatchAttempted": True})
+    check("structured content reports the same changes", panel["result"]["structuredContent"]["changes"] == opened["changes"])
     added = opened["changes"].get("added", [])
     check("a click reports the elements it revealed, with refs", any(line.startswith('textbox "Panel title"') and " e-" in line for line in added), opened["changes"])
     posted = value(client.tool("page_click", tabId=tab, selector="#post"))
@@ -1261,6 +1283,7 @@ try:
     check("page_batch indexes the failure and the skipped step",
           [(r["step"], r["tool"], r["status"], r["contentStart"], r["contentCount"]) for r in rows] ==
           [(1, "page_fill", "succeeded", 0, 1), (2, "page_click", "failed", 1, 1), (3, "page_read", "not_run", 2, 1)], rows)
+    check("page_batch includes the fill result", rows[0]["result"] == json.loads(texts[0].removeprefix("1. page_fill: ")))
     check("page_batch runs steps in order and stops at a failure", batch["result"]["isError"] and texts[0].startswith("1. page_fill: ")
           and texts[1].startswith("2. page_click failed") and texts[2] == "3. page_read: not run" and js(tab, "document.getElementById('kb').value") == "batched", texts)
 
@@ -2148,6 +2171,19 @@ try:
           "another tab" in failure(client.tool("tab_move", tabId=spare, folder="Agent work", after=spare.upper()))
           and (row()["space"], row()["section"], row().get("folder")) == (origin["space"], origin["section"], origin.get("folder")),
           row())
+    anchor = value(client.tool("tab_open", url=url + "/index.html?move-anchor"))["tabId"]
+    pane = value(client.tool("tab_open", url=url + "/index.html?move-pane", splitWith=anchor))["tabId"]
+    before = row()
+    for options in ({}, {"section": "pinned"}):
+        response = client.tool("tab_move", tabId=spare, after=anchor, **options)
+        rows = {t["id"]: t for t in value(client.tool("tabs_list"))}
+        moved = rows[spare]
+        check("tab_move refuses after a split pane" + (" before pinning" if options else ""),
+              "split" in (failure(response) or "") and "splitId" not in moved
+              and (moved["space"], moved["section"], moved.get("folder")) == (before["space"], before["section"], before.get("folder"))
+              and rows[anchor].get("splitPaneCount") == 2, [response, moved, rows[anchor]])
+    value(client.tool("tab_close", tabId=pane))
+    value(client.tool("tab_close", tabId=anchor))
     # promise: #2133
     # Folders an agent makes can be renamed and deleted; a delete never archives the user's tabs unasked.
     value(client.tool("tab_move", tabId=spare, folder="Agent work"))

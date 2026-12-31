@@ -73,13 +73,18 @@ public enum TypedURL {
     /// search ("https://example.com is down") (#3091). Only a file's address has no host.
     private static func isFullAddressWithSpaces(_ t: String, filePaths: Bool) -> Bool {
         guard t.contains(" "), let scheme = t.range(of: fullAddress, options: .regularExpression) else { return false }
-        if t[scheme].lowercased() == "file://" { return filePaths && t[scheme.upperBound...].hasPrefix("/") }
-        let host = t[scheme.upperBound...].prefix { !"/?#".contains($0) }
+        let rest = t[scheme.upperBound...]
+        switch t[scheme].lowercased() {
+        case "file:/": return filePaths
+        case "file://": return filePaths && (rest.hasPrefix("/") || rest.range(of: "localhost/", options: [.anchored, .caseInsensitive]) != nil)
+        default: break
+        }
+        let host = rest.prefix { !"/?#".contains($0) }
         return !host.isEmpty && !host.contains(" ")
     }
 
-    /// The scheme and slashes a full address starts with.
-    private static let fullAddress = #"^[a-zA-Z][a-zA-Z0-9+.\-]*://"#
+    /// Match the authority form first, so only a local path can use the shorter file:/ form (#3160).
+    private static let fullAddress = #"^(?:[a-zA-Z][a-zA-Z0-9+.\-]*://|(?i:file:/|view-source:https?://))"#
 
     /// The one-word hosts whose address was entered in the command bar in `profile`, from history's typed counts:
     /// `looksLikeURL`'s `typedHosts`. Clearing history forgets them.

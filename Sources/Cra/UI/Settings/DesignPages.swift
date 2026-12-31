@@ -405,9 +405,8 @@ struct DesignCommandBarPage: View {
                                  trailing: {
                                      Picker(L10n.tr("Recent tabs"), selection: $store.settings.commandBarRecentRows) {
                                          ForEach(CommandBarRowWindow.recentRowChoices, id: \.self) { Text("\($0)").tag($0) }
-                                         // Discussions #1563, not in Arc: an empty ⌘T is the field alone.
                                          Divider()
-                                         Text(L10n.tr("None")).tag(0)
+                                         Text(CommandBarRowWindow.noRecentRowsTitle).tag(0)
                                      }
                                      .labelsHidden().fixedSize()
                                  })

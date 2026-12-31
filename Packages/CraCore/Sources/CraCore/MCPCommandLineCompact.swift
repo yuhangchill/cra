@@ -272,10 +272,12 @@ public enum MCPCommandLineCompact {
         let serverHint = (obj["hint"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let serverNextOffset = nonBoolInt(obj["nextOffset"])
         let serverSummary = formatServerTruncationSummary(obj)
+        let refLimit = (obj["refLimit"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let serverTruncated = (obj["truncated"] as? Bool == true) || serverNextOffset != nil || serverHint != nil
         if truncatedLocally {
             let resumeOffset = callerOffset + shown
             out.append("[showing \(shown) of \(total) elements; narrow with interactive=true viewport=true query=... or pass offset=\(resumeOffset), maxElements=... / --json]")
+            if let refLimit { out.append("[\(refLimit)]") }
             if serverTruncated {
                 // Suppress serverHint and serverNextOffset so agents do not skip rows past the local cutoff.
                 out.append("[server truncated]")
@@ -283,6 +285,7 @@ public enum MCPCommandLineCompact {
             }
         } else {
             if let serverHint { out.append("[\(serverHint)]") }
+            if let refLimit { out.append("[\(refLimit)]") }
             if let serverSummary { out.append(serverSummary) }
         }
         return out.joined(separator: "\n")

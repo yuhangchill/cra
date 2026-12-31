@@ -206,6 +206,103 @@ struct MCPSessionTests {
         #expect((first["input"] as? [String: Any])?["status"] as? String == "completed")
     }
 
+    private func batchReply(_ steps: [[String: Any]], results: [[String: Any]]) async throws
+        -> (content: [[String: String]], rows: [[String: Any]], result: [String: Any]) {
+        let session = MCPSession()
+        _ = try initialize(session)
+        notify(session, method: "notifications/initialized")
+        let tab = UUID()
+        var replies = results.makeIterator()
+        let batch = await MCPBatch.run(steps, on: tab, disabledTools: { [] }, canContinue: { true }) { _, _ in
+            replies.next() ?? MCPProtocol.content("Unexpected step", failed: true)
+        }
+        let args: [String: Any] = ["tabId": tab.uuidString, "steps": steps]
+        let params: [String: Any] = ["name": "page_batch", "arguments": args]
+        let request = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": params])
+        var response: Data?
+        session.receive(request, perform: { _, _, done in done(batch) }) { response = $0 }
+        let bytes = try #require(response)
+        #expect(bytes.count <= MCPProtocol.messageLimit)
+        let reply = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        #expect(reply["error"] == nil)
+        let result = try #require(reply["result"] as? [String: Any])
+        let content = try #require(result["content"] as? [[String: String]])
+        let structured = try #require(result["structuredContent"] as? [String: Any])
+        let rows = try #require(structured["steps"] as? [[String: Any]])
+        #expect(rows.count == steps.count)
+        for row in rows {
+            let start = try #require(row["contentStart"] as? Int)
+            let count = try #require(row["contentCount"] as? Int)
+            #expect(start >= 0 && count >= 0 && start + count <= content.count)
+        }
+        return (content, rows, result)
+    }
+
+    private func screenshot(_ size: Int) -> [String: Any] {
+        let image = ["type": "image", "mimeType": "image/jpeg", "data": String(repeating: "A", count: size)]
+        return ["content": [image, ["type": "text", "text": "Captured"]], "isError": false]
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3180")) func oversizedScreenshotsKeepClickAndStatuses() async throws {
+        let steps: [[String: Any]] = [
+            ["tool": "page_click", "arguments": ["selector": "#go"]], ["tool": "page_screenshot"], ["tool": "page_screenshot"]
+        ]
+        let click = MCPInputOutcome.adding(to: MCPProtocol.content("Clicked"), dispatched: true, observed: .completed)
+        let (content, rows, result) = try await batchReply(steps, results: [click, screenshot(600_000), screenshot(600_000)])
+        #expect(result["isError"] as? Bool == false)
+        #expect(rows.compactMap { $0["status"] as? String } == ["succeeded", "succeeded", "succeeded"])
+        #expect(content.filter { $0["type"] == "image" }.count == 1)
+        #expect(content.contains { $0["text"] == "1. page_click: Clicked" })
+        #expect(content.contains { $0["type"] == "text" && $0["text"]?.contains("page_screenshot") == true && $0["text"]?.contains("1 MiB") == true })
+    }
+
+    /// Each step's `result` (#3176) repeats its text in `content`: only those copies go when they put the reply over the limit.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3180")) func repeatedResultsGoBeforeAnythingElse() async throws {
+        let steps = Array(repeating: ["tool": "page_read"], count: 4)
+        let body = String(repeating: "x", count: 180_000)
+        let (content, rows, _) = try await batchReply(steps, results: Array(repeating: MCPProtocol.content(body), count: 4))
+        #expect(content.map { $0["text"] } == (1...4).map { "\($0). page_read: " + body })
+        #expect(rows.compactMap { $0["status"] as? String } == Array(repeating: "succeeded", count: 4))
+        #expect(rows.allSatisfy { $0["result"] == nil })
+    }
+
+    @Test func largestScreenshotGoesFirst() async throws {
+        let steps = Array(repeating: ["tool": "page_screenshot"], count: 3)
+        let (content, _, _) = try await batchReply(steps, results: [300_000, 650_000, 400_000].map(screenshot))
+        #expect(content.compactMap { $0["data"] } == [300_000, 400_000].map { String(repeating: "A", count: $0) })
+        #expect(content[2]["text"]?.hasPrefix("2. page_screenshot: ") == true)
+    }
+
+    @Test func oversizedReadsKeepSmallerResults() async throws {
+        let steps = Array(repeating: ["tool": "page_read"], count: 6)
+        let body = String(repeating: "x", count: 190_000)
+        let (content, rows, _) = try await batchReply(steps, results: (1...6).map { MCPProtocol.content(body + String(repeating: "x", count: $0)) })
+        #expect(rows.allSatisfy { $0["status"] as? String == "succeeded" })
+        #expect(content.first?["text"] == "1. page_read: " + body + "x")
+        #expect(content.last?["text"]?.contains("1 MiB") == true)
+    }
+
+    @Test func textOverflowKeepsImageOmissionLabel() async throws {
+        let steps = [["tool": "page_screenshot"]] + Array(repeating: ["tool": "page_read"], count: 6)
+        let image = ["content": [["type": "image", "data": String(repeating: "A", count: 600_000)]]]
+        var read = MCPProtocol.content(String(repeating: "x", count: 190_000))
+        read["structuredContent"] = ["body": String(repeating: "x", count: 180_000)]
+        let (content, _, _) = try await batchReply(steps, results: [image] + Array(repeating: read, count: 6))
+        #expect(content.first?["text"]?.hasPrefix("1. page_screenshot: Image omitted") == true)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3180")) func oversizedIndexKeepsFailureAndSkippedSteps() async throws {
+        let steps = Array(repeating: ["tool": "page_read"], count: 8)
+        var read = MCPProtocol.content(String(repeating: "x", count: 190_000))
+        read["structuredContent"] = ["body": String(repeating: "x", count: 180_000)]
+        let failure = MCPProtocol.content("Failed", failed: true)
+        let (_, rows, result) = try await batchReply(steps, results: Array(repeating: read, count: 6) + [failure])
+        #expect(result["isError"] as? Bool == true)
+        #expect((result["structuredContent"] as? [String: Any])?["error"] != nil)
+        #expect(rows.compactMap { $0["status"] as? String } == Array(repeating: "succeeded", count: 6) + ["failed", "not_run"])
+        #expect(rows.allSatisfy { $0["structuredContent"] == nil })
+    }
+
     @Test func batchMetadataDoesNotCrowdOutContent() throws {
         let session = MCPSession()
         _ = try initialize(session)

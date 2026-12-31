@@ -3,6 +3,74 @@ import Foundation
 /// Each step runs against the same tab with its own permission checks and lease.
 @MainActor
 public enum MCPBatch {
+    private static func textResult(_ texts: [String]) -> Any {
+        func parse(_ text: String) -> Any {
+            (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) ?? text
+        }
+        switch texts.count {
+        case 0: return NSNull()
+        case 1: return parse(texts[0])
+        default: return texts.map(parse)
+        }
+    }
+
+    static func fitReply(_ reply: [String: Any]) -> Data? {
+        guard var result = reply["result"] as? [String: Any],
+              var structured = result["structuredContent"] as? [String: Any],
+              var rows = structured.removeValue(forKey: "steps") as? [[String: Any]],
+              let original = result["content"] as? [[String: Any]] else { return nil }
+        let id = reply["id"] ?? NSNull()
+        func encode() -> Data? {
+            try? MCPProtocol.encodeReply(MCPProtocol.result(id: id, value: result))
+        }
+
+        // Each step's `result` repeats its text in `content`: it goes first, so every status stays.
+        for index in rows.indices { rows[index].removeValue(forKey: "result") }
+        structured["steps"] = rows
+        result["structuredContent"] = structured
+        guard let withoutResults = encode() else { return nil }
+        if withoutResults.count <= MCPProtocol.messageLimit { return withoutResults }
+
+        // Keep all the content if only the index put the reply over the limit.
+        structured.removeValue(forKey: "steps")
+        result["structuredContent"] = structured.isEmpty ? nil : structured
+        if let data = encode(), data.count <= MCPProtocol.messageLimit { return data }
+
+        structured["steps"] = rows
+        result["structuredContent"] = structured
+        var remaining = withoutResults.count
+        var content = original
+        for text in [false, true] {
+            var items: [(index: Int, size: Int, row: Int)] = []
+            for (row, step) in rows.enumerated() {
+                guard let start = step["contentStart"] as? Int, let count = step["contentCount"] as? Int else { continue }
+                for index in start..<(start + count) where (original[index]["type"] as? String == "text") == text {
+                    guard let data = try? MCPProtocol.encodeReply(content[index]) else { return nil }
+                    items.append((index, data.count, row))
+                }
+            }
+            // Only one array element changes, so its encoded byte delta is exact.
+            for item in items.sorted(by: { $0.size > $1.size }) {
+                let row = rows[item.row]
+                guard let step = row["step"] as? Int, let tool = row["tool"] as? String else { return nil }
+                let kind = text ? "Text" : "Image"
+                let note = ["type": "text", "text": "\(step). \(tool): \(kind) omitted to keep the batch reply within 1 MiB."]
+                guard let data = try? MCPProtocol.encodeReply(note) else { return nil }
+                content[item.index] = note
+                remaining += data.count - item.size
+                if remaining <= MCPProtocol.messageLimit {
+                    result["content"] = content
+                    return encode()
+                }
+            }
+        }
+        for index in rows.indices { rows[index].removeValue(forKey: "structuredContent") }
+        structured["steps"] = rows
+        result["structuredContent"] = structured
+        result["content"] = content
+        return encode()
+    }
+
     public static func run(_ steps: [[String: Any]], on id: UUID, compact: Bool = false, disabledTools: () -> Set<String>,
                            canContinue: () -> Bool, perform: (String, [String: Any]) async -> [String: Any]) async -> [String: Any] {
         var content: [[String: Any]] = []
@@ -65,10 +133,17 @@ public enum MCPBatch {
             if intermediate && !failed && stepArguments["changes"] as? Bool != true && structured?["blocker"] == nil {
                 continue
             }
+            var texts: [String] = []
             for item in result["content"] as? [[String: Any]] ?? [] {
-                if item["type"] as? String == "text" { content.append(["type": "text", "text": "\(index + 1). \(tool)\(failed ? " failed" : ""): " + (item["text"] as? String ?? "")]) }
-                else { content.append(item) }
+                if item["type"] as? String == "text" {
+                    let text = item["text"] as? String ?? ""
+                    texts.append(text)
+                    content.append(["type": "text", "text": "\(index + 1). \(tool)\(failed ? " failed" : ""): " + text])
+                } else {
+                    content.append(item)
+                }
             }
+            row["result"] = textResult(texts)
         }
         var structured: [String: Any] = ["steps": rows]
         if failed {

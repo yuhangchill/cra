@@ -17,7 +17,7 @@ final class MCPTransfers {
     private weak var lastDownload: Download?
     /// The download page_download started last, for page_wait event=download.
     var latest: (result: [String: Any], running: Bool)? { lastDownload.map { (result(for: $0), $0.state == "in_progress") } }
-    private weak var browser: CraBrowser?
+    private(set) weak var browser: CraBrowser?
     private var ownedDownloadBrowser: CraBrowser?
     private var downloadBrowser: CraBrowser? { ownedDownloadBrowser ?? browser }
     /// Schedules the 60-second download timeout and returns a cancel handle; tests substitute a manual queue.

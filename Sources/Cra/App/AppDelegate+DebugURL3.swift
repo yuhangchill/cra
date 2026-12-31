@@ -330,6 +330,8 @@ extension AppDelegate {
         // littleKey=<n>: the nth Little Window (oldest first) picked as Mission Control picks one (#581);
         // littleOrder=<label>: Cra's browser and Little Windows, front to back, as the window server has them.
         if let n = dict["littleKey"].flatMap(Int.init), littleWindows.indices.contains(n) { littleWindows[n].debugPick(); return true }
+        // littleBackground=<url>: open on the test display without activating Cra for the double click (#3170).
+        if let url = dict["littleBackground"] { openLittleWindow(url: url, activate: false); return true }
         // mainFrame=x,y,w,h / littleFrame=x,y,w,h: the browser window or the newest Little Window placed at that
         // frame, in points from the top left of its screen's visible area, so a scenario can keep them apart
         // (#659). littleClose=point: where the newest Little Window's close button is, in the top-left screen
@@ -703,10 +705,12 @@ extension AppDelegate {
             return true
         }
         // windowDoubleClick=<label>&at=x,y (#2114): a double click at x,y of the front window (points from its top-left
-        // corner) through the app's event queue as a mouse sends it; cra.log names the view hit there and, a second
+        // corner) through the app's event queue, or the Little Window with target=little (#3170).
+        // cra.log names the view hit there and, a second
         // later, whether the window zoomed: "window double click <label>: hit=<view> zoomed=0|1 grew=0|1".
         if let label = dict["windowDoubleClick"], let g = dict["at"]?.split(separator: ",").compactMap({ Double($0) }), g.count == 2,
-           let w = main.window, let frameView = w.contentView?.superview {
+           let w = dict["target"] == "little" ? littleWindows.last(where: { !$0.isPeek })?.window : main.window,
+           let frameView = w.contentView?.superview {
             let at = NSPoint(x: g[0], y: w.frame.height - g[1])
             let hit = frameView.hitTest(frameView.convert(at, from: nil)).map { String(describing: type(of: $0)) } ?? "nil"
             let before = w.frame

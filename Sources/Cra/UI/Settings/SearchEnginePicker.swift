@@ -75,8 +75,8 @@ struct SearchEnginePicker: View {
         alert.beginSheetModal(for: window) { response in
             if response == .alertFirstButtonReturn {
                 SearchEngines.shared.turnOff(blocker, andPick: engine, profileID: profileID, store: store)
+                onPick()
             }
-            onPick()
             reload()
         }
     }

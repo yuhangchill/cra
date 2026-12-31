@@ -148,7 +148,7 @@ class Fixture(BaseHTTPRequestHandler):
                 else: self.wfile.write(delayed_body or b'Cra authenticated sample\n')
             except (BrokenPipeError, ConnectionResetError): pass
             return
-        page = {'/comment-upload': 'comment-upload.html', '/clearing-upload': 'clearing-upload.html', '/shadow-upload': 'shadow-upload.html', '/closed-shadow': 'closed-shadow.html', '/upload-frame': 'upload-frame.html', '/upload-components.js': 'upload-components.js', '/drag-target-ref': 'drag-target-ref.html', '/drag-target-frame': 'drag-target-frame.html'}.get(self.path.split('?', 1)[0], 'transfers.html')
+        page = {'/custom-select': 'custom-select.html', '/comment-upload': 'comment-upload.html', '/clearing-upload': 'clearing-upload.html', '/shadow-upload': 'shadow-upload.html', '/closed-shadow': 'closed-shadow.html', '/upload-frame': 'upload-frame.html', '/upload-components.js': 'upload-components.js', '/drag-target-ref': 'drag-target-ref.html', '/drag-target-frame': 'drag-target-frame.html'}.get(self.path.split('?', 1)[0], 'transfers.html')
         self.send_response(200)
         self.send_header('Content-Type', 'text/javascript' if page.endswith('.js') else 'text/html; charset=utf-8')
         if self.path == '/normal': self.send_header('Set-Cookie', 'mcp_fixture=session; Path=/; HttpOnly; SameSite=Strict')
@@ -329,6 +329,26 @@ try:
     preferences.write_text(json.dumps({'profile':{'content_settings':{'exceptions':{'permission_autoblocking_data':{url+',*':{'setting':permission_history}}}}}}))
     launch(True)
     check('restart removes orphan uploads but keeps completed exports',not orphan.exists() and (retained/'download').read_text()=='keep')
+    first=Client()
+    kept=value(first.tool('tab_open',{'url':url+'/kept-upload'}))['tabId']
+    marker=value(first.tool('tab_open',{'url':url+'/kept-marker','windowless':True}))['tabId']
+    ready(first,kept);ready(first,marker)
+    kept_file=folder/'kept.txt';kept_file.write_bytes(b'Kept across reconnect: '+bytes(range(32)))
+    value(first.tool('page_upload',{'tabId':kept,'selector':'#upload','paths':[str(kept_file)]}))
+    staged=[p for p in (profile/'mcp-transfers').glob('upload-*/*/*') if p.is_file()]
+    recorded=live_count()
+    first.close()
+    eventually(lambda:live_count()==recorded-1)
+    check('Cra keeps running after the first connection closes',process.poll() is None)
+    again=Client()
+    other=value(again.tool('tab_open',{'url':url+'/kept-other'}))['tabId'];ready(again,other)
+    check('upload copies survive the agent disconnecting and a new connection using another tab',bool(staged) and all(p.exists() for p in staged),staged)
+    value(again.tool('page_click',{'tabId':kept,'selector':'#send-files'}))
+    check('a file chosen before the reconnect still posts',eventually(lambda:uploaded.get('/upload/kept.txt'))==kept_file.read_bytes())
+    value(again.tool('tab_close',{'tabId':kept}))
+    check('closing the tab still removes its upload copies',bool(eventually(lambda:all(not p.exists() for p in staged))))
+    value(again.tool('tab_close',{'tabId':other}))
+    again.close();uploaded.clear()
     client=Client()
     command('cra://open?url='+quote(url+'/normal',safe=''))
     normal=eventually(lambda: next((t['id'] for t in tabs(client) if t['url']==url+'/normal'),None))
@@ -345,6 +365,17 @@ try:
     check('background input does not alter foreground page',js(client,normal,'document.querySelector("#name").value')=='')
     screenshot=client.tool('page_screenshot',{'tabId':agent})
     check('windowless screenshot',screenshot['result']['content'][0]['type']=='image')
+    plans=value(client.tool('tab_open',{'url':url+'/custom-select','windowless':True}))['tabId']
+    ready(client,plans)
+    for plan in ('Pro','Team','Legacy'):
+        reply=client.tool('page_select',{'tabId':plans,'selector':'#plan','label':plan})['result']
+        message=reply['content'][0]['text']
+        clicked=js(client,plans,'window.clicked')
+        check(f'page_select refuses disabled {plan}',reply.get('isError') and 'disabled' in message and plan in message and clicked==[],(reply,clicked))
+    picked=value(client.tool('page_select',{'tabId':plans,'selector':'#plan','label':'Free'}))
+    clicked=js(client,plans,'window.clicked')
+    check('page_select clicks Free',picked.get('picked')=='Free' and clicked==['Free'],(picked,clicked))
+    value(client.tool('tab_close',{'tabId':plans}))
     (folder/'agent.jpg').write_bytes(base64.b64decode(screenshot['result']['content'][0]['data']))
     second=Client()
     check('agent tabs are connection-private',agent not in [t['id'] for t in tabs(second)])

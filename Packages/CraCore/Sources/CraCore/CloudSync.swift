@@ -627,7 +627,7 @@ public struct CloudSyncDetails: Equatable, Sendable {
          Row(label: L10n.tr("Sent in the last round"), value: Self.records(sent)),
          Row(label: L10n.tr("Received in the last round"), value: Self.records(received)),
          Row(label: L10n.tr("Waiting to send"), value: Self.records(waiting)),
-         Row(label: L10n.tr("Last error"), value: lastFailure?.detail ?? L10n.tr("None")),
+         Row(label: L10n.tr("Last error"), value: lastFailure?.detail ?? L10n.lookup(L10n.key("None (last error)"), english: L10n.tr("None"))),
          Row(label: L10n.tr("iCloud account"), value: account.map(Self.describe) ?? L10n.tr("Not checked yet")),
          Row(label: L10n.tr("Push"), value: push ? L10n.tr("On: changes from other Macs arrive right away") : L10n.tr("Off: Cra checks every 30 seconds"))]
     }

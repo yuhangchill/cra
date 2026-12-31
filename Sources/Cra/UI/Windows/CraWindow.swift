@@ -93,19 +93,6 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
         return main.escapeLeavesLibrary(event, from: "nothing in the window used it")
     }
 
-    /// The real title bar is hidden under the content, so double-clicks on the
-    /// header strip never reach AppKit's zoom handling. The SwiftUI header rows
-    /// call this on a double-click of their empty parts; it performs the system
-    /// "double-click a window's title bar" action from System Settings.
-    func performTitleDoubleClickAction() {
-        guard !styleMask.contains(.fullScreen) else { return }
-        switch TitleBarDoubleClick(setting: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")) {
-        case .nothing: break
-        case .minimize: miniaturize(nil)
-        case .zoom: zoom(nil)
-        }
-    }
-
     /// The strip above the content card (the window's inset margin) stands in for the
     /// title bar there. It reaches 4 pt into the toolbar card, above its buttons, so a
     /// press just past the card's edge still counts. Movable-by-background only drags,
@@ -727,6 +714,16 @@ enum SidebarSwipeTick {
 }
 
 extension NSWindow {
+    /// The browser and Little Window draw over the title bar. Its stand-ins use the action chosen in System Settings.
+    func performTitleDoubleClickAction() {
+        guard !styleMask.contains(.fullScreen) else { return }
+        switch TitleBarDoubleClick(setting: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")) {
+        case .nothing: break
+        case .minimize: miniaturize(nil)
+        case .zoom: zoom(nil)
+        }
+    }
+
     /// AppKit's key window that says it isn't key is told so before a key or a click goes on to it (KeyWindowMismatch, #2585).
     func tellKeyIfMismatched(before event: NSEvent) {
         guard [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),

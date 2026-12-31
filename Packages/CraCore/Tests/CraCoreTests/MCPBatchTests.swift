@@ -4,6 +4,37 @@ import Testing
 
 @MainActor
 struct MCPBatchTests {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3176")) func stepsCarryOnlyTheIncludedText() async throws {
+        for compact in [false, true] {
+            let steps = [["tool": "page_snapshot"], ["tool": "page_screenshot"]]
+            let result = await MCPBatch.run(steps, on: UUID(), compact: compact, disabledTools: { [] }, canContinue: { true }) { tool, _ in
+                if tool == "page_snapshot" { return MCPProtocol.content(#"{"elements":[{"ref":"e1"}]}"#) }
+                return ["content": [["type": "image", "data": "image-data"], ["type": "text", "text": "size"]]]
+            }
+            let structured = try #require(result["structuredContent"] as? [String: Any])
+            let rows = try #require(structured["steps"] as? [[String: Any]])
+            if compact {
+                #expect(rows[0]["result"] == nil)
+            } else {
+                #expect(rows[0]["result"] as? [String: [[String: String]]] == ["elements": [["ref": "e1"]]])
+            }
+            #expect(rows[1]["result"] as? String == "size")
+            let data = try JSONSerialization.data(withJSONObject: structured)
+            #expect(!String(decoding: data, as: UTF8.self).contains("image-data"))
+        }
+    }
+
+    @Test func failureCarriesTextAndSkippedStepHasNoResult() async throws {
+        let steps = [["tool": "page_read"], ["tool": "page_read"]]
+        let result = await MCPBatch.run(steps, on: UUID(), disabledTools: { [] }, canContinue: { true }) { _, _ in
+            MCPProtocol.content("unknown", failed: true)
+        }
+        let structured = try #require(result["structuredContent"] as? [String: Any])
+        let rows = try #require(structured["steps"] as? [[String: Any]])
+        #expect(rows[0]["result"] as? String == "unknown")
+        #expect(rows[1]["result"] == nil)
+    }
+
     @Test func mixedContentAndFirstFailure() async throws {
         let id = UUID()
         let steps: [[String: Any]] = [

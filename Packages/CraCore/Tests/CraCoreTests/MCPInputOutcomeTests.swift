@@ -3,6 +3,30 @@ import Foundation
 import Testing
 
 struct MCPInputOutcomeTests {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3176")) func successfulInputIncludesTheReport() throws {
+        let text = #"{"status":"completed","input":"chromium","trustedEvents":{"click":1},"changes":{"title":{"from":"before","to":"after"},"added":["button \"New\" e-1"]}}"#
+        let result = MCPInputOutcome.adding(to: MCPProtocol.content(text), dispatched: true, observed: .completed)
+        let structured = try #require(result["structuredContent"] as? [String: Any])
+        let report = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(structured["changes"] as? NSDictionary == report["changes"] as? NSDictionary)
+        #expect(structured["status"] as? String == "completed")
+        #expect(structured["trustedEvents"] as? [String: Int] == ["click": 1])
+        #expect(structured["input"] as? NSDictionary == ["status": "completed", "dispatchAttempted": true])
+        #expect((result["content"] as? [[String: String]])?.first?["text"] == text)
+    }
+
+    @Test func reportRespectsStructuredFieldsAndSkipsErrors() throws {
+        for failed in [false, true] {
+            var reply = MCPProtocol.content(#"{"input":"chromium","blocker":"text","changes":"Nothing changed"}"#, failed: failed)
+            reply["structuredContent"] = ["blocker": "original"]
+            let result = MCPInputOutcome.adding(to: reply, dispatched: true)
+            let structured = try #require(result["structuredContent"] as? [String: Any])
+            #expect(structured["blocker"] as? String == "original")
+            #expect((structured["input"] as? [String: Any])?["dispatchAttempted"] as? Bool == true)
+            #expect(structured["changes"] as? String == (failed ? nil : "Nothing changed"))
+        }
+    }
+
     @Test func dispatchAndOutcomeAreIndependent() throws {
         let cases: [(Bool, Bool, MCPInputOutcome?, String)] = [
             (false, false, .completed, "completed"), // An option already selected.

@@ -31,6 +31,7 @@ xcrun swiftc -swift-version 5 -parse-as-library $CRA_TEST_SWIFTC_FLAGS \
   Packages/CraCore/Sources/CraCore/MCPViewport.swift \
   Packages/CraCore/Sources/CraCore/MCPAgentLaunch.swift \
   Packages/CraCore/Sources/CraCore/MCPOnDemand.swift \
+  Packages/CraCore/Sources/CraCore/MCPBatch.swift \
   Packages/CraCore/Sources/CraCore/MCPSession.swift \
   Packages/CraCore/Sources/CraCore/MCPAgents.swift \
   Packages/CraCore/Sources/CraCore/MCPAgentPresence.swift \

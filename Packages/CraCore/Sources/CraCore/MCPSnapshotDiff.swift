@@ -515,6 +515,7 @@ public struct MCPSnapshotHistory: Equatable, Sendable {
         if let rootRef = snapshot["rootRef"] {
             result["rootRef"] = rootRef
         }
+        if let refLimit = snapshot["refLimit"] { result["refLimit"] = refLimit }
         return result
     }
 

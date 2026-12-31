@@ -37,7 +37,8 @@ public enum CleanURL {
         let siteKeys = siteKeys(String(url[..<q]))
         let kept = pairs.filter { pair in
             let key = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-            let lower = key.lowercased()
+            // Match the name once decoded, but copy the original pairs we keep (#3195).
+            let lower = (key.removingPercentEncoding ?? key).lowercased()
             return !(trackerPrefixes.contains { lower.hasPrefix($0) } || trackerKeys.contains(lower) || siteKeys.contains(lower))
         }
         guard kept.count != pairs.count else { return url }
@@ -62,14 +63,23 @@ public enum CleanURL {
         let address = withoutTrackers(url)
         // Markdown's angle-bracket form keeps an unpaired parenthesis from ending the link early or leaving it open.
         // Paired ones (Wikipedia's Foo_(bar)) are read as they are, also by apps that don't know the brackets.
-        return "[\(title)](\(parenthesesPair(in: address) ? address : "<\(address)>"))"
+        return "[\(label(title))](\(pairs("(", ")", in: address) ? address : "<\(address)>"))"
     }
 
-    private static func parenthesesPair(in address: String) -> Bool {
+    /// A title can close the label early, hold a link of its own or escape the closing bracket (#3196). Paired brackets
+    /// ("[Bug]: …") read as they are, so those titles stay as written, as paired parentheses do.
+    private static func label(_ title: String) -> String {
+        if pairs("[", "]", in: title), !title.contains("\\"), !title.contains("](") { return title }
+        return title.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+    }
+
+    private static func pairs(_ opening: Unicode.Scalar, _ closing: Unicode.Scalar, in text: String) -> Bool {
         var open = 0
-        for character in address.utf8 {
-            if character == UInt8(ascii: "(") { open += 1 }
-            if character == UInt8(ascii: ")") { open -= 1 }
+        for character in text.unicodeScalars {
+            if character == opening { open += 1 }
+            if character == closing { open -= 1 }
             if open < 0 { return false }
         }
         return open == 0

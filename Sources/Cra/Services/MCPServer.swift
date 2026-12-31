@@ -1430,7 +1430,7 @@ extension MCPServer {
         guard MCPProtocol.navigable(browser.currentURL) else {
             reject(.pageUnavailable, "This tab isn't a web page (\(browser.currentURL.prefix(40))). Agents only work in http and https pages."); return
         }
-        for tabID in Array(transfers.keys) where agentTabs[tabID] == nil && (app.store.mcpTab(tabID) == nil || app.runtime(for: tabID)?.browser !== pages[tabID]?.browser) {
+        for tabID in Array(transfers.keys) where agentTabs[tabID] == nil && MCPTransferSweep.isStale(tabInStore: app.store.mcpTab(tabID) != nil, transferBrowser: transfers[tabID]?.browser, runtimeBrowser: app.runtime(for: tabID)?.browser) {
             shownWindowlessTabs.removeValue(forKey: tabID)
             transfers.removeValue(forKey: tabID)?.close()
         }
@@ -2780,7 +2780,7 @@ extension MCPServer {
 
     /// folder_rename and folder_delete (#2133): the folder by name, path or ID in the current or named space, as tab_move finds it.
     /// Delete is the sidebar's Delete Folder (⇧⌘T brings it back), but refuses a folder that still holds tabs unless
-    /// moveTabsToToday is set, so an agent never archives the user's tabs; live folders are the user's to change.
+    /// moveTabsToToday is set, so an agent never archives the user's tabs; it also refuses folders containing live folders at any depth.
     private func folderEdit(_ tool: String, _ arguments: [String: Any], completion: @escaping ([String: Any]) -> Void) {
         guard let app else { return }
         let store = app.store
@@ -2802,8 +2802,21 @@ extension MCPServer {
         }
         // The folder's rows that aren't folders (tabs and splits), nested folders included, in sidebar order.
         var rows: [UUID] = []
-        func walk(_ id: UUID) { for child in store.children(of: id) { child.isFolder ? walk(child.id) : rows.append(child.id) } }
-        walk(folder.id)
+        func walk(_ id: UUID) -> SidebarItem? {
+            for child in store.children(of: id) {
+                if child.isLiveFolder { return child }
+                if child.isFolder {
+                    if let live = walk(child.id) { return live }
+                } else {
+                    rows.append(child.id)
+                }
+            }
+            return nil
+        }
+        if let live = walk(folder.id) {
+            fail("\(folder.displayTitle) holds \(live.displayTitle), a live folder; change it in Cra.")
+            return
+        }
         if !rows.isEmpty {
             guard arguments["moveTabsToToday"] as? Bool == true else {
                 fail("\(folder.displayTitle) still holds \(rows.count) tab\(rows.count == 1 ? "" : "s"). Pass moveTabsToToday=true to move them to Today first."); return
@@ -2827,6 +2840,12 @@ extension MCPServer {
                   let parent = store.item(after)?.parentID, store.item(parent)?.children.firstIndex(of: after) != nil else {
                 completion(MCPError.content("after must be another tab from tabs_list.", code: .invalidArgument)); return
             }
+            guard store.splitContaining(after) == nil else {
+                completion(MCPError.content("after is a tab in a split; move the split in Cra.", code: .failed)); return
+            }
+            if store.item(id)?.parentID != parent, let folder = store.liveFolder(containing: parent) {
+                completion(MCPError.content("after is in \(folder.displayTitle), a live folder; change it in Cra.", code: .failed)); return
+            }
             afterID = after
         }
         var sid = currentSpaceID
@@ -2839,7 +2858,11 @@ extension MCPServer {
         var targetFolder: SidebarItem?
         if let name = arguments["folder"] as? String {
             switch folderNamed(name, in: space) {
-            case .success(let named): targetFolder = named
+            case .success(let named):
+                if let folder = store.liveFolder(containing: named.id) {
+                    completion(MCPError.content("\(folder.displayTitle) is a live folder; change it in Cra.", code: .failed)); return
+                }
+                targetFolder = named
             case .failure(let refused): completion(MCPError.content(refused.message + " folder_create makes one.", code: .invalidArgument)); return
             }
         }

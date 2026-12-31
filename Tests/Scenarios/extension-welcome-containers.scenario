@@ -1,0 +1,23 @@
+# promise: #3172
+# A new extension opens its welcome page as each container first loads. Move on to the next step
+# of the welcome page in Work. Shopping should leave that tab alone, even though its address changed.
+budget rss=1300 stalls50=35
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true}
+extension ${FIXTURES}/WelcomeExtension
+
+cra://open?url=${PAGE}?n=work
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?rowContainer=work&row=n=work&move=Work
+until-log cra://debug?browserWindows=first browser windows first: kind=normal .*tabs=\[.*welcome\.html
+cra://debug?selectTab=welcome.html
+until-log cra://debug?selectedTab=first selected tab first: chrome-extension://oimebmjgbdjlcjfpcdlmpekjcmbpheng/welcome\.html$
+cra://navigate?url=chrome-extension://oimebmjgbdjlcjfpcdlmpekjcmbpheng/welcome.html%23start
+until-log cra://debug?selectedTab=step selected tab step: .*welcome\.html#start$
+
+cra://open?url=${PAGE}?n=shopping
+expect-log GET /page\.html\?n=shopping
+cra://debug?rowContainer=shopping&row=n=shopping&move=Shopping
+expect-log dropped start-up page from an extension \(Container .*\): chrome-extension://oimebmjgbdjlcjfpcdlmpekjcmbpheng/welcome\.html$
+cra://debug?browserWindows=last
+expect-log browser windows last: kind=normal .*tabs=\[\S*n=shopping \S*welcome\.html#start \S*n=work\] open=\S*n=shopping
+reject-log fault:

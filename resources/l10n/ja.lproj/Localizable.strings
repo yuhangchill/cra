@@ -657,7 +657,7 @@
 "Translucent sidebar" = "半透明のサイドバー";
 "The sidebar and window turn to glass." = "サイドバーとウインドウがガラスのように透けます。";
 "Liquid Glass sidebar controls" = "サイドバーの項目をLiquid Glassで表示";
-"Tinted or Clear glass on Favorites, the address field and the player; Tinted also on the open tab. macOS 26+." = "お気に入り、アドレス欄、プレーヤーをガラス風に表示します。“色合い調整”では、選択中のタブもガラス風になります。macOS 26以降。";
+"Tinted or Clear glass on Favorites, the address field and the player; Tinted also on the open tab. macOS 26+." = "お気に入り、アドレス欄、プレーヤーをガラス風に表示します。“色合い調整”では選択中のタブも対象です。macOS 26以降。";
 "Liquid Glass sidebar buttons" = "サイドバーのボタンをLiquid Glassで表示";
 "The same glass on back, forward, reload, Library, the row of spaces and +." = "戻る、進む、再読み込み、ライブラリ、+のボタンと、スペースのアイコンの並びも、同じようにガラス風に表示します。";
 "Tinted" = "色合い調整";
@@ -705,6 +705,8 @@
 "Folders" = "フォルダー";
 "Open folders on cards" = "開いたフォルダーをカードで表示";
 "An open folder sits on a colored card, as in Dia." = "Diaのように、開いたフォルダーを色付きのカードに載せます。";
+"Cards in Today only" = "“今日”のフォルダーだけをカードで表示";
+"Pinned folders keep their plain look." = "固定したフォルダーは、カードに載せず、通常の見た目で表示します。";
 "Site icons on folders" = "フォルダーにサイトのアイコンを表示";
 "A folder shows its first tab’s site icon." = "フォルダーに、最初のタブのサイトのアイコンを表示します。";
 "Show loaded tabs in closed folders" = "フォルダーを閉じても読み込み済みのタブを表示";
@@ -3627,6 +3629,7 @@
 "Pinned in %@" = "%@に固定済み";
 "Today in %@" = "%@の“今日”";
 "Today tab group" = "今日のタブ";
+"Its tabs go to the Archive on your Mac." = "中のタブはMacでアーカイブされます。";
 "Incognito tab" = "シークレットタブ";
 "Locked tab" = "ロックされたタブ";
 "Locked" = "ロック中";

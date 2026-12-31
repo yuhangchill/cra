@@ -17,6 +17,8 @@ public enum CommandBarRowWindow {
     /// something is typed. The first of each is Arc's.
     public static let recentRowChoices = [5, 10, 15, 20]
     public static let rowChoices = [15, 20, 30]
+    /// The choice of no recent tabs (Discussion #1563, not in Arc): an empty ⌘T is the field alone.
+    public static var noRecentRowsTitle: String { L10n.lookup(L10n.key("None (recent tabs)"), english: L10n.tr("None")) }
 
     /// Recent tabs the empty bar lists (#1333): the setting, from none (the field alone, not in Arc) to the largest choice.
     public static func recentRows(_ settings: AppSettings) -> Int {

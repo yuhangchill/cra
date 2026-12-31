@@ -1,6 +1,6 @@
 #!/bin/bash
 # MCPInput cleanup releases the exact mouse button that was pressed (right/middle/left) and clears held state on
-# release and cleanup. Compiles production Sources/Cra/Services/MCPInput.swift against a recording CraBrowser stub.
+# release and cleanup, and a ref in a same-site iframe is checked and clicked in main-viewport pixels. Compiles production Sources/Cra/Services/MCPInput.swift against a recording CraBrowser stub.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cra-mcp-input.XXXXXX")"

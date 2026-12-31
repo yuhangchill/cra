@@ -1,0 +1,20 @@
+# promise: #3175
+# This extension is already installed. Run its button as soon as Work's first page has loaded: the button reads that
+# page's address, and a click before it loads opens nothing.
+# Its worker opens a tab and reports whether it found that same tab again (#292).
+budget rss=1100 stalls50=20
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true}
+seed extensions-welcomed.json ["gjpfbamejngikhpodibldgjlhaecopck"]
+extension ${FIXTURES}/TabsCreateExtension
+
+cra://open?url=${PAGE}?n=boxed
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?rowContainer=moved&row=n=boxed&move=Work
+until-log cra://debug?rowContainer=boxed&row=n=boxed row container boxed: Work bar=#FF9F00 folder=container Work$
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"location.search+document.readyState"} Cra cdp Runtime.evaluate .*n=boxedcomplete
+cra://debug?extensionAction=${TABS_CREATE_EXTENSION_ID}
+expect-log GET /page\.html\?n=answer-loaded-true-get-found-created-1
+cra://debug?rowContainer=opened&row=n=opened
+expect-log row container opened: Work bar=#FF9F00 folder=container Work$
+reject-log dropped start-up page from an extension .*page\.html\?n=opened
+reject-log fault:

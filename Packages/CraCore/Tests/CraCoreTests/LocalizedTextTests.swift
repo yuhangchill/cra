@@ -33,6 +33,24 @@ struct LocalizedTextTests {
         }
     }
 
+    /// "None" is Ohne for a background, Keine for recent tabs and Keiner for an error in German. A language that has only
+    /// the one word keeps it in all three.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3200"))
+    func noneIsTranslatedForWhatItIsAbout() {
+        func shown() -> [String?] {
+            [HomeBackground.Kind.none.title, CommandBarRowWindow.noRecentRowsTitle,
+             CloudSyncDetails().rows(date: { _ in "" }).first { $0.label == "Last error" }?.value]
+        }
+        #expect(shown() == ["None", "None", "None"])
+        L10n.using(L10nCatalog(language: "de", strings: ["None (background)": "Ohne", "None (recent tabs)": "Keine",
+                                                         "None (last error)": "Keiner"])) {
+            #expect(shown() == ["Ohne", "Keine", "Keiner"])
+        }
+        L10n.using(L10nCatalog(language: "fr", strings: ["None": "Aucun"])) {
+            #expect(shown() == ["Aucun", "Aucun", "Aucun"])
+        }
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/discussions/240"))
     func pinToReadsInCrasLanguageAndIsFoundInBoth() {
         let target = FolderMoveTarget(folderID: UUID(), spaceID: UUID(), path: ["Work", "Release"])

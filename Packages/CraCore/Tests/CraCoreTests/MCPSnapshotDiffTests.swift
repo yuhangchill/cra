@@ -13,7 +13,8 @@ struct MCPSnapshotDiffTests {
         rootRef: String? = nil,
         truncatedBy: String? = nil,
         nextOffset: Int? = nil,
-        hint: String? = nil
+        hint: String? = nil,
+        refLimit: String? = nil
     ) -> [String: Any] {
         var snapshot: [String: Any] = [
             "url": url,
@@ -27,6 +28,7 @@ struct MCPSnapshotDiffTests {
         if let truncatedBy { snapshot["truncatedBy"] = truncatedBy }
         if let nextOffset { snapshot["nextOffset"] = nextOffset }
         if let hint { snapshot["hint"] = hint }
+        if let refLimit { snapshot["refLimit"] = refLimit }
         return snapshot
     }
 
@@ -92,6 +94,30 @@ struct MCPSnapshotDiffTests {
         #expect(truncFollow["diffFallback"] as? String == MCPSnapshotDiff.FallbackReason.truncated.rawValue)
         #expect(truncFollow["since"] as? String == truncCursor)
         #expect(truncFollow["snapshotId"] as? String == truncCursor)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3184")) func refLimitNoticeSurvivesFullUnchangedAndDeltaReplies() {
+        var history = MCPSnapshotHistory(prefix: "55667788")
+        let scope = MCPSnapshotDiff.Scope(interactive: true)
+        let notice = "2 elements here have no ref: ref limit reached."
+        let rows = Self.makeRows(30)
+        let full = history.apply(snapshot: Self.makeSnapshot(elements: rows, refLimit: notice), scope: scope, since: nil)
+        #expect(full["refLimit"] as? String == notice)
+        let id = full["snapshotId"] as! String
+
+        let unchanged = history.apply(snapshot: Self.makeSnapshot(elements: rows, refLimit: notice), scope: scope, since: id)
+        #expect(unchanged["unchanged"] as? Bool == true)
+        #expect(unchanged["refLimit"] as? String == notice)
+
+        var changedRows = rows
+        changedRows[0]["name"] = "Renamed"
+        let delta = history.apply(snapshot: Self.makeSnapshot(elements: changedRows, refLimit: notice), scope: scope, since: id)
+        #expect(delta["unchanged"] == nil)
+        #expect(delta["changed"] != nil && delta["diffFallback"] == nil)
+        #expect(delta["refLimit"] as? String == notice)
+
+        let clean = history.apply(snapshot: Self.makeSnapshot(elements: rows), scope: scope, since: id)
+        #expect(clean["refLimit"] == nil)
     }
 
     @Test func unchangedPreservesCursorHandlesEmptyPageAndRefreshesLRU() {

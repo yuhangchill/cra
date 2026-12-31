@@ -30,6 +30,26 @@ struct CleanURLTests {
         #expect(CleanURL.markdown(title: "Foo", url: "https://example.com/)(") == "[Foo](<https://example.com/)(>)")
     }
 
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3196"),
+          arguments: ["How to type ]", "Budget [draft", "Path\\", "A \\[label]", "[News] Update", "a [b](c)"])
+    func theWholeTitleIsTheLink(_ title: String) throws {
+        let url = "https://example.com/read?q=1)"
+        let markup = CleanURL.markdown(title: title, url: url + "&utm_source=mail")
+        let rendered = try AttributedString(markdown: markup)
+        #expect(String(rendered.characters) == title)
+        #expect(rendered.runs.allSatisfy { $0.link?.absoluteString == url })
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3196")) func aTitleWithPairedBracketsIsCopiedAsWritten() throws {
+        for title in ["[Bug]: Crash on launch", "Notes [draft] [v2]", "[a][b]", "[[wiki]]"] {
+            let markup = CleanURL.markdown(title: title, url: "https://example.com/1")
+            #expect(markup == "[\(title)](https://example.com/1)")
+            let rendered = try AttributedString(markdown: markup)
+            #expect(String(rendered.characters) == title)
+            #expect(rendered.runs.allSatisfy { $0.link?.absoluteString == "https://example.com/1" })
+        }
+    }
+
     @Test func dropsTrackingParameters() {
         #expect(CleanURL.withoutTrackers("https://example.com/a?utm_source=x&utm_medium=y&id=4&fbclid=abc")
             == "https://example.com/a?id=4")
@@ -81,6 +101,17 @@ struct CleanURLTests {
         for url in ["https://files.example/open?share_id=Xy12", "https://notreddit.com/a?share_id=1", "https://reddit.com.evil.example/a?share_id=1",
                     "https://example.com/?to=www.reddit.com&share_id=1"] {
             #expect(CleanURL.withoutTrackers(url) == url)
+        }
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3195"))
+    func encodedTrackerNamesLeaveTheRestOfTheLinkAsWritten() {
+        let url = "https://example.com/a?%75tm_source=mail&%69d=a%2Fb&%66bclid=1&next=a%26fbclid%3Dx&utM%5fcampaign=2#top"
+        #expect(CleanURL.withoutTrackers(url) == "https://example.com/a?%69d=a%2Fb&next=a%26fbclid%3Dx#top")
+        #expect(CleanURL.withoutTrackers("https://old.reddit.com/r/swift?share%5Fid=1") == "https://old.reddit.com/r/swift")
+        for other in ["share%5Fid=1", "%2575tm_source=mail", "fbclid%3D1", "%GG=1", "id=7#p?%66bclid=1"] {
+            let link = "https://example.com/a?\(other)"
+            #expect(CleanURL.withoutTrackers(link) == link)
         }
     }
 

@@ -57,6 +57,7 @@
 ^Packages/CraCore/Sources/CraCore/CustomSearchEngine\.swift	custom-search-engine,site-search-path-slash
 ^(Packages/CraCore/Sources/CraCore/SiteSearch(History|Seed)?|Sources/Cra/Services/SiteSearchSeeding)\.swift	command-bar-site-search-history,site-search-removed-stays-removed,site-search-seed-waits-for-keywords
 ^Packages/CraCore/Sources/CraCore/LiveFolderModel\.swift	live-folder-closed-request-pages,live-folder-pr-card
+^Packages/CraCore/Sources/CraCore/ExtensionStartUpPages\.swift	extension-welcome-containers,extension-welcome-later-profile,tab-container-extension-click
 ^Packages/CraCore/Sources/CraCore/ContainerRest\.swift	container-extensions-rest,container-extensions-rest-first-page,container-extensions-rest-session
 ^Sources/Cra/Services/ExtensionStore\+Containers\.swift	container-extensions-rest,container-extensions-rest-first-page,container-extensions-rest-session
 ^Sources/Cra/UI/Sidebar/List/SpacePagerView\.swift	favorite-interrupted-space-swipe,interrupted-space-swipe-buttons,interrupted-space-swipe-card,new-space-swipe
