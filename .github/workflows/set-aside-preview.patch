@@ -448,10 +448,10 @@ index 66fe244..a5cf1d4 100644
          }
 diff --git a/Tests/Scenarios/collect-today.scenario b/Tests/Scenarios/collect-today.scenario
 new file mode 100644
-index 0000000..2ba1767
+index 0000000..d499068
 --- /dev/null
 +++ b/Tests/Scenarios/collect-today.scenario
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,49 @@
 +# On a Mac without a model Set Aside moves all of Today into one pinned folder, even below six tabs.
 +env CRA_TIDY_FAKE_MODEL=off
 +budget rss=900 stalls50=30
@@ -460,6 +460,7 @@ index 0000000..2ba1767
 +cra://open?url=${PAGE}?n=first
 +expect-log loaded 127\.0\.0\.1
 +cra://open?url=${PAGE}?n=second
++until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"document.readyState+location.search"} Cra cdp Runtime.evaluate .*"value":"complete\?n=second"
 +until-log cra://debug?todayOrder=before today order before: \S+n=second \| \S+n=first$
 +until-log cra://debug?sidebarHover=1 cra://debug?todayOrganizer=pair today organizer pair: Set Aside$
 +cra://debug?todayClear=both
@@ -483,10 +484,12 @@ index 0000000..2ba1767
 +
 +# A single tab works too. Clicking into the page keeps the default name.
 +cra://open?url=${PAGE}?n=third
++until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"document.readyState+location.search"} Cra cdp Runtime.evaluate .*"value":"complete\?n=third"
 +until-log cra://debug?sidebarHover=1 cra://debug?todayOrganizer=single today organizer single: Set Aside$
 +cra://debug?todayOrganizer=single&click=1
 +until-log cra://debug?renameSelection=again rename selection again: ink at 20 %
 +cra://debug?clickAt=650,400
++until-log cra://debug?renameSelection=left rename selection left: no field editor$
 +expect-log folder rename: name unchanged
 +cra://debug?todayOrder=kept&section=pinned
 +expect-log today order kept: Qx\{\S+n=second , \S+n=first\} \| New Folder\{\S+n=third\}$

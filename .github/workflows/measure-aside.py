@@ -23,7 +23,7 @@ def run(name, source, expected=''):
     path = Path('build/scenarios',name,'cra.log')
     data = path.read_text() if path.is_file() else ''
     for line in data.splitlines():
-        if any(k in line for k in ('settings layout ', 'set aside layout ', 'settings switches ', 'settings rows ', 'today organizer ', 'folder rename:')):
+        if any(k in line for k in ('settings layout ', 'set aside layout ', 'settings switches ', 'settings rows ', 'today organizer ', 'folder rename:', 'today order ', 'rename selection ', ' loaded 127.0.0.1', 'selected tab collected:')):
             print(line,flush=True)
     if result.returncode or not data or (expected and expected not in data):
         failed.append(name)

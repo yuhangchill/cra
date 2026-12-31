@@ -4,8 +4,9 @@ on:
     branches: [probe/collect-today-tabs]
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: collect-today-fork
+  group: collect-today-fork-page-ready
   cancel-in-progress: true
 env:
   CRA_SCENARIO_VM: '1'
@@ -16,53 +17,7 @@ defaults:
   run:
     working-directory: cra
 jobs:
-  build:
-    if: github.repository == 'yuhangchill/cra'
-    name: Build the English preview on Xcode 27
-    runs-on: xcode-27
-    timeout-minutes: 40
-    outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
-      checksum: ${{ steps.pack.outputs.checksum }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: probe
-          persist-credentials: false
-          sparse-checkout: .github/workflows
-      - uses: actions/checkout@v7
-        with:
-          repository: crabrowser/cra
-          ref: ${{ env.UPSTREAM }}
-          path: cra
-          persist-credentials: false
-      - name: Apply the English preview and log the existing row measurements
-        run: |
-          sw_vers
-          git apply ../probe/.github/workflows/set-aside-preview.patch
-          grep -A2 'SettingsToggleRow("Set tabs aside for later"' Sources/Cra/UI/Settings/TabsLinksPages.swift
-          python3 ../probe/.github/workflows/measure-aside.py --instrument
-          git diff --check
-          python3 -I scripts/settings-index.py --check
-      - name: Build and verify Cra
-        run: |
-          scripts/build.sh debug
-          codesign --verify --deep --strict build/Cra.app
-      - name: Pack app for Sequoia
-        id: pack
-        run: |
-          tar -cf build/App.tar -C build Cra.app
-          echo "checksum=$(shasum -a 256 build/App.tar | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
-        id: upload
-        with:
-          path: cra/build/App.tar
-          name: preview-${{ github.run_attempt }}
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 1
   measure:
-    needs: build
     if: github.repository == 'yuhangchill/cra'
     strategy:
       fail-fast: false
@@ -85,12 +40,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
+          github-token: ${{ github.token }}
+          run-id: 52893002402
+          artifact-ids: 18301946663
           merge-multiple: true
           path: cra/build
       - name: Check platform, checksum and app signature
         env:
-          EXPECTED: ${{ needs.build.outputs.checksum }}
+          EXPECTED: 6f289e6a7b633c0344f7a16c7ae0d1386982d33e5af4211f7876c553b1199049
         run: |
           sw_vers
           uname -m
