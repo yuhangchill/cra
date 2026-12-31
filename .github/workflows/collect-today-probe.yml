@@ -1,164 +1,111 @@
-name: Set Tabs Aside · macOS 15 runtime verification
-
+name: Set Aside · English settings line count
 on:
   push:
     branches: [probe/collect-today-tabs]
-
 permissions:
   contents: read
-
 concurrency:
   group: collect-today-fork
   cancel-in-progress: true
-
+env:
+  CRA_SCENARIO_VM: '1'
+  CRA_BUDGETS: report
+  CRA_TEST_REDUCE: 'off'
+  UPSTREAM: 6b353eac624eaea8cbe37411ed2893ecf0f1dbcc
+defaults:
+  run:
+    working-directory: cra
 jobs:
-  quick:
-    if: github.repository == 'yuhangchill/cra'
-    name: Divider tests and localization
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Apply the temporary settings preview on the runner
-        run: git apply .github/workflows/set-aside-preview.patch
-      - name: Run the platform-independent suites
-        run: |
-          swift --version
-          p="$RUNNER_TEMP/Today"
-          mkdir -p "$p/Sources/CraCore" "$p/Tests/CraCoreTests/Fixtures"
-          cd Packages/CraCore
-          cp Package.swift "$p/"
-          cp Sources/CraCore/{TodayOrganizer,TodayClear,SidebarHoverTiming,SidebarHoverReveal,FolderPeek}.swift "$p/Sources/CraCore/"
-          cp Tests/CraCoreTests/{TodayOrganizerTests,TodayClearTests,SidebarHoverRevealTests,FolderPeekTests}.swift "$p/Tests/CraCoreTests/"
-          swift test --package-path "$p"
-      - name: Lint, shipped tests and translations
-        if: ${{ !cancelled() }}
-        run: |
-          python3 -I scripts/lint.py
-          python3 -I scripts/promises.py
-          python3 -I scripts/settings-index.py --check
-          python3 -I scripts/l10n.py check
-
   build:
     if: github.repository == 'yuhangchill/cra'
-    name: Build the app and portable test executables on Xcode 27
+    name: Build the English preview on Xcode 27
     runs-on: xcode-27
     timeout-minutes: 40
     outputs:
-      checksum: ${{ steps.pack.outputs.checksum }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.pack.outputs.checksum }}
     steps:
       - uses: actions/checkout@v7
         with:
+          path: probe
           persist-credentials: false
-      - name: Build the same preview as the app scenarios
+          sparse-checkout: .github/workflows
+      - uses: actions/checkout@v7
+        with:
+          repository: crabrowser/cra
+          ref: ${{ env.UPSTREAM }}
+          path: cra
+          persist-credentials: false
+      - name: Apply the English preview and log the existing row measurements
         run: |
-          set -eo pipefail
-          test "$(uname -m)" = arm64
           sw_vers
-          xcrun swiftc --version
-          git apply .github/workflows/set-aside-preview.patch
+          git apply ../probe/.github/workflows/set-aside-preview.patch
+          grep -A2 'SettingsToggleRow("Set tabs aside for later"' Sources/Cra/UI/Settings/TabsLinksPages.swift
+          python3 ../probe/.github/workflows/measure-aside.py --instrument
+          git diff --check
+          python3 -I scripts/settings-index.py --check
+      - name: Build and verify Cra
+        run: |
           scripts/build.sh debug
           codesign --verify --deep --strict build/Cra.app
-          xcrun vtool -show-build build/Cra.app/Contents/MacOS/Cra
-          mkdir -p build/checks
-      - name: Build the Store and Tidy suites for macOS 15
-        env:
-          CRA_TEST_SWIFTC_FLAGS: -target arm64-apple-macosx15.0
-        run: |
-          export CRA_TEST_KEEP="$PWD/build/checks"
-          scripts/test-store.sh
-          scripts/test-tidy-tabs.sh
-          for file in build/checks/*; do xcrun vtool -show-build "$file"; done
-      - name: Preserve symlinks, signatures and executable permissions
+      - name: Pack app for Sequoia
         id: pack
-        if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
         run: |
-          tar -cf build/Sequoia.tar -C build Cra.app checks
-          echo "checksum=$(shasum -a 256 build/Sequoia.tar | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          tar -cf build/App.tar -C build Cra.app
+          echo "checksum=$(shasum -a 256 build/App.tar | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         id: upload
-        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         with:
-          name: sequoia-test-bundle-${{ github.run_attempt }}
-          path: build/Sequoia.tar
-          if-no-files-found: error
+          path: cra/build/App.tar
+          name: preview-${{ github.run_attempt }}
           retention-days: 1
+          if-no-files-found: error
           compression-level: 1
-
-  sequoia:
+  measure:
     needs: build
-    if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
-    name: Verify Set Tabs Aside on macOS 15 arm64
-    runs-on: macos-15
-    timeout-minutes: 35
-    env:
-      CRA_SCENARIO_VM: '1'
-      CRA_BUDGETS: report
-      CRA_TEST_REDUCE: 'off'
+    if: github.repository == 'yuhangchill/cra'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    name: Check both switch states and the broom on ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
+          path: probe
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+      - uses: actions/checkout@v7
+        with:
+          repository: crabrowser/cra
+          ref: ${{ env.UPSTREAM }}
+          path: cra
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
-          path: build
-      - name: Verify the OS, architecture, bundle checksum and signature
+          path: cra/build
+      - name: Check platform, checksum and app signature
         env:
           EXPECTED: ${{ needs.build.outputs.checksum }}
         run: |
           sw_vers
           uname -m
-          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
           test "$(uname -m)" = arm64
-          test -z "${CRA_TIDY_FAKE_MODEL:-}"
-          git apply .github/workflows/set-aside-preview.patch
-          echo "$EXPECTED  build/Sequoia.tar" | shasum -a 256 -c -
-          tar -xf build/Sequoia.tar -C build
-          codesign --verify --deep --strict --verbose=1 build/Cra.app
-          mkdir -p build/collect-shots
-          sw_vers > build/collect-shots/macOS.txt
-          uname -m >> build/collect-shots/macOS.txt
-          echo "$EXPECTED" >> build/collect-shots/macOS.txt
+          git apply ../probe/.github/workflows/set-aside-preview.patch
+          echo "$EXPECTED  build/App.tar" | shasum -a 256 -c -
+          tar -xf build/App.tar -C build
+          codesign --verify --deep --strict build/Cra.app
           if scripts/virtual-display.sh; then echo 'CRA_TEST_SCREEN=Cra Test Display' >> "$GITHUB_ENV"; fi
-      - name: Run on Sequoia with no model overrides and verify both switch states
-        id: collect
-        run: python3 .github/workflows/set-aside-sequoia.py
-      - name: Check the English and Chinese settings windows on macOS 15
-        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
-        run: bash .github/workflows/set-aside-screens.sh
-      - name: Exercise Clear, pinned tabs and native switches
-        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
+      - name: Assert one detail line with the switch off and on, then click Set Aside
         run: |
-          for s in today-clear-sidebar-hover pinned-in-today settings-native-switches; do
-            scripts/scenario.sh "$s"
-            test -s "build/scenarios/$s/cra.log"
-          done
-      - name: Store integration on macOS 15
-        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
-        run: |
-          set -eo pipefail
-          build/checks/store-tests | tee build/collect-shots/store.txt
-          for part in $(build/checks/store-tests --parts); do
-            build/checks/store-tests --part "$part" | tee -a build/collect-shots/store.txt
-          done
-      - name: Tidy service lifecycle on macOS 15
-        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
-        run: |
-          set -eo pipefail
-          build/checks/tidy-tabs-service-tests | tee build/collect-shots/tidy.txt
-      - name: Save native Sequoia evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: macOS-15-evidence-${{ github.run_attempt }}
-          path: |
-            build/collect-shots/
-            build/scenarios/*/cra.log
-            build/scenarios/*/stdout.log
-          if-no-files-found: error
-          retention-days: 7
+          if [ "${{ matrix.os }}" = macos-15 ]; then
+            test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+            python3 -u ../probe/.github/workflows/measure-aside.py --sequoia
+          else
+            test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+            python3 -u ../probe/.github/workflows/measure-aside.py
+          fi
