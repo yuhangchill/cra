@@ -5,11 +5,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: profile-copy-fork-${{ contains(github.event.head_commit.message, '[snapshots]') }}
+  group: profile-copy-portable
   cancel-in-progress: true
 jobs:
   mac27:
-    name: macOS 27 · profile, dialogs and desktop
+    name: macOS 27 · profile, dialogs and store
     if: github.repository == 'yuhangchill/cra'
     runs-on: xcode-27
     timeout-minutes: 70
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 10
+          fetch-depth: 16
       - name: Require macOS 27
         id: os
         run: |
@@ -30,6 +30,13 @@ jobs:
           python3 -I scripts/lint.py
           python3 -I scripts/l10n.py check
           python3 -I scripts/settings-index.py --check
+      - name: Build the native harnesses once for both systems
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p "$RUNNER_TEMP/profile-harnesses"
+          echo "CRA_TEST_KEEP=$RUNNER_TEMP/profile-harnesses" >> "$GITHUB_ENV"
+          echo "CRA_TEST_SWIFTC_FLAGS=-target arm64-apple-macosx15.0" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
       - name: Render the native sheets in both appearances
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: |
@@ -52,21 +59,24 @@ jobs:
           retention-days: 10
           if-no-files-found: error
       - name: Store and Chromium importers with synthetic databases
-        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
         run: scripts/test-store.sh
-      - name: Compile Cra without running a browser
-        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
+      - name: Package the same tests for macOS 15
         run: |
-          scripts/fetch-sparkle.sh
-          swift build --target Cra -c debug --disable-index-store
-      - name: Upstream tests and coverage
-        if: ${{ !contains(github.event.head_commit.message, '[snapshots]') }}
-        run: |
-          scripts/coverage.py --base 5207fb7604400b385d4fe44f7a7dbc7115b83647
+          cd "$CRA_TEST_KEEP"
+          for item in dialog-tests page-dialog-sheet-tests libCraCore.dylib store-tests; do
+            xcrun vtool -show-build "$item" | grep -E 'minos +15[.]0'
+          done
+          tar -czf "$RUNNER_TEMP/native-tests.tar.gz" dialog-tests libCraCore.dylib page-dialog-sheet-tests store-tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Profile-harnesses
+          path: ${{ runner.temp }}/native-tests.tar.gz
+          retention-days: 1
+          if-no-files-found: error
   mac15:
     name: macOS 15 · profile, dialogs and store
     needs: mac27
-    if: ${{ !cancelled() && github.repository == 'yuhangchill/cra' }}
+    if: ${{ needs.mac27.result == 'success' && github.repository == 'yuhangchill/cra' }}
     runs-on: macos-15
     timeout-minutes: 70
     steps:
@@ -80,23 +90,31 @@ jobs:
           sw_vers
           test "$(sw_vers -productVersion | cut -d. -f1)" = 15
           echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Swift and lint
+      - uses: actions/download-artifact@v8
+        with:
+          name: Profile-harnesses
+          path: ${{ runner.temp }}
+      - name: Prepare the arm64 test bundle on macOS 15
         run: |
-          swift --version
-          python3 -I scripts/lint.py
-          python3 -I scripts/l10n.py check
-          python3 -I scripts/settings-index.py --check
-      - name: Check the Swift driver's incremental build options
-        run: |
-          # Xcode 26 lacks file hashing for incremental builds. This clean VM has no objects to reuse.
-          if ! xcrun swiftc -enable-incremental-file-hashing -version >/dev/null 2>&1; then
-            sed -i '' 's/ -enable-incremental-file-hashing / /' scripts/harness-cracore.sh
-          fi
+          test "$(uname -m)" = arm64
+          dest="$RUNNER_TEMP/profile-harnesses"
+          mkdir -p "$dest"
+          tar -xzf "$RUNNER_TEMP/native-tests.tar.gz" -C "$dest"
+          app="$dest/DialogTests.app/Contents"
+          mkdir -p "$app/MacOS" "$app/Resources/brand"
+          cp "$dest/dialog-tests" "$app/MacOS/DialogTests"
+          cp "$dest/libCraCore.dylib" "$app/MacOS/"
+          cp resources/brand/cra-mark@2x.png resources/brand/cra-mark-mono.png "$app/Resources/brand/"
+          plutil -create xml1 "$app/Info.plist"
+          plutil -insert CFBundleExecutable -string DialogTests "$app/Info.plist"
+          plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
+          echo "NATIVE_TESTS=$dest" >> "$GITHUB_ENV"
       - name: Render the native sheets in both appearances
         if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: |
           export CRA_DIALOG_SNAPSHOTS="$RUNNER_TEMP/sheets"
-          scripts/test-dialogs.sh
+          "$NATIVE_TESTS/DialogTests.app/Contents/MacOS/DialogTests"
+          "$NATIVE_TESTS/page-dialog-sheet-tests"
           for mode in light dark; do
             for view in profile-toolbar duplicate extensions-3 extensions-30 extensions-300 profile-delete profile-restart; do
               test -s "$CRA_DIALOG_SNAPSHOTS/$view-$mode.png"
@@ -113,13 +131,15 @@ jobs:
             ${{ runner.temp }}/sheets/profile-*.png
           retention-days: 10
           if-no-files-found: error
-      - name: Store and Chromium importers with synthetic databases
-        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
-        run: scripts/test-store.sh
-      # The app uses AppKit and FoundationModels symbols from the macOS 27 SDK.
-      # Build the app target in mac27. Run the actual AppKit and store harnesses here on 15.
+      - name: Run the production store and import tests on macOS 15
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        run: |
+          "$NATIVE_TESTS/store-tests"
+          for part in $("$NATIVE_TESTS/store-tests" --parts); do
+            "$NATIVE_TESTS/store-tests" --part "$part"
+          done
       - name: Profile copy, sharing and import decisions with synthetic data
-        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
         run: |
           set -eu
           subset="$RUNNER_TEMP/ProfileTests"
@@ -132,3 +152,43 @@ jobs:
             cp "$tests/$suite.swift" "$subset/$tests/"
           done
           swift test --package-path "$subset"
+  desktop:
+    name: macOS 27 · build and verify Cra.app
+    if: github.repository == 'yuhangchill/cra'
+    runs-on: xcode-27
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - name: Require macOS 27
+        id: os
+        run: |
+          sw_vers
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+          xcodebuild -version
+      - name: Build with the pinned Chromium and Sparkle frameworks
+        run: scripts/build.sh debug
+      - name: Verify the bundle without launching the browser
+        run: |
+          codesign --verify --deep --strict --verbose=2 build/Cra.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Cra.app/Contents/Info.plist
+  coverage:
+    name: macOS 27 · upstream tests and coverage
+    if: github.repository == 'yuhangchill/cra'
+    runs-on: xcode-27
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - name: Require macOS 27
+        id: os
+        run: |
+          sw_vers
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+          xcodebuild -version
+      - name: CraCore, harnesses and coverage
+        run: scripts/coverage.py --base 5207fb7604400b385d4fe44f7a7dbc7115b83647
