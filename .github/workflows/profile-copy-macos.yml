@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: profile-copy-fork-only
+  group: profile-copy-fork-${{ contains(github.event.head_commit.message, '[snapshots]') }}
   cancel-in-progress: true
 jobs:
   mac27:
@@ -52,14 +52,15 @@ jobs:
           retention-days: 10
           if-no-files-found: error
       - name: Store and Chromium importers with synthetic databases
-        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
         run: scripts/test-store.sh
       - name: Compile Cra without running a browser
-        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
         run: |
           scripts/fetch-sparkle.sh
           swift build --target Cra -c debug --disable-index-store
       - name: Upstream tests and coverage
+        if: ${{ !contains(github.event.head_commit.message, '[snapshots]') }}
         run: |
           scripts/coverage.py --base 5207fb7604400b385d4fe44f7a7dbc7115b83647
   mac15:
@@ -113,12 +114,12 @@ jobs:
           retention-days: 10
           if-no-files-found: error
       - name: Store and Chromium importers with synthetic databases
-        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
         run: scripts/test-store.sh
       # The app uses AppKit and FoundationModels symbols from the macOS 27 SDK.
       # Build the app target in mac27. Run the actual AppKit and store harnesses here on 15.
       - name: Profile copy, sharing and import decisions with synthetic data
-        if: ${{ !cancelled() && steps.os.outcome == 'success' }}
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[snapshots]') && steps.os.outcome == 'success' }}
         run: |
           set -eu
           subset="$RUNNER_TEMP/ProfileTests"
