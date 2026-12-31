@@ -1,12 +1,12 @@
 diff --git a/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift b/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift
-index a776db8..9e216d8 100644
+index a776db8..14b909e 100644
 --- a/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift
 +++ b/Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift
 @@ -111,6 +111,7 @@ extension SettingsIndex {
          SettingsEntry(tab: .tabs, page: .previews, section: "", title: "Show Previews", detail: "", marked: true),
          SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Reuse existing tabs", detail: "A link or address already open in this Space switches to its tab.", marked: true),
          SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Create Today headers manually", detail: "Right-click selected Today tabs ▸ New Header names a group.", marked: true),
-+        SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Set tabs aside for later", detail: "When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder.", marked: true),
++        SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Set tabs aside for later", detail: "Show a folder button next to Clear when Tidy Tabs is off or unavailable.", marked: true),
          SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Share Favorites across Spaces", detail: "Spaces on the same profile share their Favorites.", marked: true),
          SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Open pinned tabs in Today", detail: "Clicking a pinned tab opens its saved page in a new Today tab. The pin stays unchanged.", marked: true),
          SettingsEntry(tab: .tabs, page: .behavior, section: "", title: "Show a toast when tabs are archived", detail: "A toast says how many tabs were archived.", marked: true),
@@ -171,7 +171,7 @@ index abf848f..0c09a88 100644
                let space = spaces[sid], let today = items[space.todayContainerID] else { return nil }
          var result: UUID?
 diff --git a/Sources/Cra/UI/Settings/TabsLinksPages.swift b/Sources/Cra/UI/Settings/TabsLinksPages.swift
-index 49e5ce5..6de8fa3 100644
+index 49e5ce5..d45bb1c 100644
 --- a/Sources/Cra/UI/Settings/TabsLinksPages.swift
 +++ b/Sources/Cra/UI/Settings/TabsLinksPages.swift
 @@ -54,6 +54,10 @@ struct BehaviorPage: View {
@@ -179,17 +179,29 @@ index 49e5ce5..6de8fa3 100644
                                    isOn: $store.settings.manualTabHeaders)
                  SettingsCardDivider()
 +                SettingsToggleRow("Set tabs aside for later",
-+                                  detail: "When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder.",
++                                  detail: "Show a folder button next to Clear when Tidy Tabs is off or unavailable.",
 +                                  isOn: $store.settings.setTabsAside)
 +                SettingsCardDivider()
                  // #154: Arc's favorites, one set per profile.
                  SettingsToggleRow("Share Favorites across Spaces",
                                    detail: "Spaces on the same profile share their Favorites.",
 diff --git a/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift b/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift
-index c381773..ec38fbb 100644
+index c381773..27cdf9f 100644
 --- a/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift
 +++ b/Sources/Cra/UI/Sidebar/List/SidebarRowViews.swift
-@@ -4588,7 +4588,7 @@ struct ClipboardPaste: Equatable {
+@@ -823,7 +823,10 @@ final class SidebarGlyphButton: NSView {
+     /// by answering this as NSControl does: two quick clicks on Back go back twice and the window stays as it is (#1671).
+     @objc(_opaqueRectForWindowMoveWhenInTitlebar)
+     func titlebarDragExclusion() -> NSRect { hitArea }
+-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { takesFirstClick || takesClickFromChildWindow }
++    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
++        // Like Clear, accept the scenario's posted click even when its test window is in the background.
++        takesFirstClick || takesClickFromChildWindow || (superview is DividerRowView && event.map(TestGesture.posted) == true)
++    }
+     // Rows hide their buttons rather than remove them: a hidden one must not take the row's
+     // clicks or run the action it had when it last showed (AppKit's hitTest skips hidden views).
+     override func hitTest(_ point: NSPoint) -> NSView? {
+@@ -4588,7 +4591,7 @@ struct ClipboardPaste: Equatable {
      }
  }
  
@@ -198,7 +210,7 @@ index c381773..ec38fbb 100644
  /// A Library ▸ Spaces card keeps Clear alone unless Tidy is running.
  final class DividerRowView: SidebarRowView {
      fileprivate static let lineThickness: CGFloat = 1
-@@ -4655,7 +4655,7 @@ final class DividerRowView: SidebarRowView {
+@@ -4655,7 +4658,7 @@ final class DividerRowView: SidebarRowView {
              tidyReveal = SidebarHoverReveal()
              let b = SidebarGlyphButton(symbol: "folder.badge.plus", size: 24, height: 18, iconSize: 12,
                                         help: help, colors: colors) { [weak list] in
@@ -301,7 +313,7 @@ index f7ff400..46dadd5 100644
  
      // promise: #1649
 diff --git a/resources/l10n/ja.lproj/Localizable.strings b/resources/l10n/ja.lproj/Localizable.strings
-index 2a8afa4..7159114 100644
+index 2a8afa4..3c9d400 100644
 --- a/resources/l10n/ja.lproj/Localizable.strings
 +++ b/resources/l10n/ja.lproj/Localizable.strings
 @@ -574,3 +574,7 @@
@@ -311,9 +323,9 @@ index 2a8afa4..7159114 100644
 +
 +/* Local preview for language review. */
 +"Set tabs aside for later" = "タブを後で見るためにまとめる";
-+"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "「タブを整理」がオフまたは利用できないときは、「クリア」の横のボタンで、このスペースの未固定のタブを固定フォルダーにまとめられます。";
++"Show a folder button next to Clear when Tidy Tabs is off or unavailable." = "「タブを整理」がオフまたは使用できないときは「クリア」の横にフォルダーボタンを表示します。";
 diff --git a/resources/l10n/ru.lproj/Localizable.strings b/resources/l10n/ru.lproj/Localizable.strings
-index 80a1ccb..94794e9 100644
+index 80a1ccb..91f6e96 100644
 --- a/resources/l10n/ru.lproj/Localizable.strings
 +++ b/resources/l10n/ru.lproj/Localizable.strings
 @@ -3297,3 +3297,7 @@
@@ -323,9 +335,9 @@ index 80a1ccb..94794e9 100644
 +
 +/* Local preview for language review. */
 +"Set tabs aside for later" = "Отложить вкладки на потом";
-+"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "Когда функция «Упорядочить вкладки» выключена или недоступна, кнопка рядом с «Очистить» переносит незакреплённые вкладки этого пространства в одну закреплённую папку.";
++"Show a folder button next to Clear when Tidy Tabs is off or unavailable." = "Если «Упорядочить вкладки» выключено или недоступно, рядом с «Очистить» появится кнопка папки.";
 diff --git a/resources/l10n/tr.lproj/Localizable.strings b/resources/l10n/tr.lproj/Localizable.strings
-index 59242e4..da52530 100644
+index 59242e4..e12db20 100644
 --- a/resources/l10n/tr.lproj/Localizable.strings
 +++ b/resources/l10n/tr.lproj/Localizable.strings
 @@ -3069,3 +3069,7 @@
@@ -335,9 +347,9 @@ index 59242e4..da52530 100644
 +
 +/* Local preview for language review. */
 +"Set tabs aside for later" = "Sekmeleri sonraya bırak";
-+"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "Sekmeleri Toparla kapalıysa veya kullanılamıyorsa Temizle’nin yanındaki düğme, bu alandaki sabitlenmemiş sekmeleri sabitlenmiş bir klasöre taşır.";
++"Show a folder button next to Clear when Tidy Tabs is off or unavailable." = "Sekmeleri Toparla kapalıysa veya kullanılamıyorsa Temizle’nin yanında klasör düğmesi göster.";
 diff --git a/resources/l10n/zh-Hans.lproj/Localizable.strings b/resources/l10n/zh-Hans.lproj/Localizable.strings
-index dfec948..81802d7 100644
+index dfec948..f20cbf2 100644
 --- a/resources/l10n/zh-Hans.lproj/Localizable.strings
 +++ b/resources/l10n/zh-Hans.lproj/Localizable.strings
 @@ -3202,3 +3202,7 @@
@@ -347,9 +359,9 @@ index dfec948..81802d7 100644
 +
 +/* Local preview for language review. */
 +"Set tabs aside for later" = "暂存标签页";
-+"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "“整理标签页”关闭或不可用时，点按“清除”旁的按钮，可将当前空间的未固定标签页收进一个固定文件夹。";
++"Show a folder button next to Clear when Tidy Tabs is off or unavailable." = "“整理标签页”关闭或不可用时，在“清除”旁显示收纳到文件夹的按钮。";
 diff --git a/resources/l10n/zh-Hant.lproj/Localizable.strings b/resources/l10n/zh-Hant.lproj/Localizable.strings
-index 703dbd9..bce1173 100644
+index 703dbd9..f02c2e4 100644
 --- a/resources/l10n/zh-Hant.lproj/Localizable.strings
 +++ b/resources/l10n/zh-Hant.lproj/Localizable.strings
 @@ -3203,3 +3203,7 @@
@@ -359,4 +371,4 @@ index 703dbd9..bce1173 100644
 +
 +/* Local preview for language review. */
 +"Set tabs aside for later" = "暫存分頁";
-+"When Tidy Tabs is off or unavailable, a button beside Clear moves this Space’s unpinned tabs into a pinned folder." = "「整理分頁」關閉或無法使用時，按一下「清除」旁的按鈕，即可將目前空間中未釘選的分頁收進同一個釘選的檔案夾。";
++"Show a folder button next to Clear when Tidy Tabs is off or unavailable." = "「整理分頁」關閉或無法使用時，在「清除」旁顯示收進檔案夾的按鈕。";

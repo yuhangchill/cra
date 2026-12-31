@@ -1,4 +1,4 @@
-name: Set Tabs Aside · macOS 15 retry
+name: Set Tabs Aside · verify the one-line setting and the divider click
 
 on:
   push:
@@ -8,16 +8,45 @@ permissions:
   contents: read
 
 concurrency:
-  group: collect-today-legacy
+  group: collect-today-fork
   cancel-in-progress: true
 
 jobs:
+  quick:
+    if: github.repository == 'yuhangchill/cra'
+    name: Divider tests and localization
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Apply the temporary settings preview on the runner
+        run: git apply .github/workflows/set-aside-preview.patch
+      - name: Run the platform-independent suites
+        run: |
+          swift --version
+          p="$RUNNER_TEMP/Today"
+          mkdir -p "$p/Sources/CraCore" "$p/Tests/CraCoreTests/Fixtures"
+          cd Packages/CraCore
+          cp Package.swift "$p/"
+          cp Sources/CraCore/{TodayOrganizer,TodayClear,SidebarHoverTiming,SidebarHoverReveal,FolderPeek}.swift "$p/Sources/CraCore/"
+          cp Tests/CraCoreTests/{TodayOrganizerTests,TodayClearTests,SidebarHoverRevealTests,FolderPeekTests}.swift "$p/Tests/CraCoreTests/"
+          swift test --package-path "$p"
+      - name: Lint, shipped tests and translations
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I scripts/lint.py
+          python3 -I scripts/promises.py
+          python3 -I scripts/settings-index.py --check
+          python3 -I scripts/l10n.py check
+
   app:
     if: github.repository == 'yuhangchill/cra'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [xcode-27]
     runs-on: ${{ matrix.os }}
     name: Cra settings and tests · ${{ matrix.os }}
     timeout-minutes: 45
@@ -27,17 +56,6 @@ jobs:
           persist-credentials: false
       - name: Apply the temporary settings preview on the runner
         run: git apply .github/workflows/set-aside-preview.patch
-      - name: Select Xcode 26 on macOS 15 when installed
-        if: matrix.os == 'macos-15'
-        run: |
-          for x in /Applications/Xcode_26*.app; do
-            if [ -d "$x" ]; then echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; fi
-          done
-      - name: Use the Swift 6.2 flags and guard SDK 27-only paths on this older OS
-        run: |
-          xcrun --sdk macosx --show-sdk-version
-          python3 .github/workflows/set-aside-legacy.py
-          echo 'CRA_FULL_MODULE=1' >> "$GITHUB_ENV"
       - name: Build and verify Cra
         run: |
           sw_vers
@@ -55,14 +73,6 @@ jobs:
           path: build/collect-shots/settings-*.png
           if-no-files-found: error
           retention-days: 7
-      - name: Store integration tests
-        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
-        run: |
-          xcrun swiftc --version
-          scripts/test-store.sh
-      - name: Tidy Tabs lifecycle
-        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
-        run: scripts/test-tidy-tabs.sh
       - name: Test Set Aside, Clear, Tidy and native settings switches
         if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
         env:
@@ -90,7 +100,7 @@ jobs:
           folder = Path('build/collect-shots').resolve()
           src = Path('Tests/Scenarios/collect-today.scenario').read_text()
           for marker, phase in [('expect-log today clear both: sidebar=shown','1-before'), ('expect-log today clear empty: sidebar=no line','2-naming'), ('expect-log folder rename: new name, 2 characters','3-saved')]:
-              shot = f'wait 0.5\ncra://debug?snapshot=SidebarView&out={folder}/{phase}.png\nwait 0.4'
+              shot = f'wait 0.5\ncra://debug?windowPicture={folder}/{phase}.png\nwait 0.4'
               src = src.replace(marker, marker+'\n'+shot)
           Path('Tests/Scenarios/collect-today-capture.scenario').write_text(src)
           PY
@@ -106,3 +116,11 @@ jobs:
             build/scenarios/*/stdout.log
           if-no-files-found: warn
           retention-days: 7
+      - name: Store integration tests
+        if: ${{ !cancelled() }}
+        run: |
+          xcrun swiftc --version
+          scripts/test-store.sh
+      - name: Tidy Tabs lifecycle
+        if: ${{ !cancelled() }}
+        run: scripts/test-tidy-tabs.sh
