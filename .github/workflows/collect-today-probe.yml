@@ -1,4 +1,4 @@
-name: Set Tabs Aside · verify the one-line setting and the divider click
+name: Set Tabs Aside · macOS 15 runtime verification
 
 on:
   push:
@@ -41,86 +41,124 @@ jobs:
           python3 -I scripts/settings-index.py --check
           python3 -I scripts/l10n.py check
 
-  app:
+  build:
     if: github.repository == 'yuhangchill/cra'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [xcode-27]
-    runs-on: ${{ matrix.os }}
-    name: Cra settings and tests · ${{ matrix.os }}
-    timeout-minutes: 45
+    name: Build the app and portable test executables on Xcode 27
+    runs-on: xcode-27
+    timeout-minutes: 40
+    outputs:
+      checksum: ${{ steps.pack.outputs.checksum }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Apply the temporary settings preview on the runner
-        run: git apply .github/workflows/set-aside-preview.patch
-      - name: Build and verify Cra
+      - name: Build the same preview as the app scenarios
         run: |
+          set -eo pipefail
+          test "$(uname -m)" = arm64
           sw_vers
           xcrun swiftc --version
+          git apply .github/workflows/set-aside-preview.patch
           scripts/build.sh debug
           codesign --verify --deep --strict build/Cra.app
-      - name: Capture real Settings windows in Chinese and English
+          xcrun vtool -show-build build/Cra.app/Contents/MacOS/Cra
+          mkdir -p build/checks
+      - name: Build the Store and Tidy suites for macOS 15
+        env:
+          CRA_TEST_SWIFTC_FLAGS: -target arm64-apple-macosx15.0
+        run: |
+          export CRA_TEST_KEEP="$PWD/build/checks"
+          scripts/test-store.sh
+          scripts/test-tidy-tabs.sh
+          for file in build/checks/*; do xcrun vtool -show-build "$file"; done
+      - name: Preserve symlinks, signatures and executable permissions
+        id: pack
         if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
-        run: bash .github/workflows/set-aside-screens.sh
-      - name: Save Settings screenshots before running the rest of the tests
-        if: always()
-        uses: actions/upload-artifact@v7
+        run: |
+          tar -cf build/Sequoia.tar -C build Cra.app checks
+          echo "checksum=$(shasum -a 256 build/Sequoia.tar | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: upload
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         with:
-          name: settings-${{ matrix.os }}
-          path: build/collect-shots/settings-*.png
+          name: sequoia-test-bundle-${{ github.run_attempt }}
+          path: build/Sequoia.tar
           if-no-files-found: error
-          retention-days: 7
-      - name: Test Set Aside, Clear, Tidy and native settings switches
-        if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
+          retention-days: 1
+          compression-level: 1
+
+  sequoia:
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
+    name: Verify Set Tabs Aside on macOS 15 arm64
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CRA_SCENARIO_VM: '1'
+      CRA_BUDGETS: report
+      CRA_TEST_REDUCE: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: build
+      - name: Verify the OS, architecture, bundle checksum and signature
         env:
-          CRA_TEST_SCREEN: Cra Test Display
-          CRA_SCENARIO_VM: '1'
-          CRA_TEST_REDUCE: 'off'
-          CRA_BUDGETS: report
+          EXPECTED: ${{ needs.build.outputs.checksum }}
         run: |
-          failed=()
-          for s in collect-today today-clear-sidebar-hover tidy-tabs pinned-in-today settings-native-switches; do
-            scripts/scenario.sh "$s" || failed+=("$s")
-          done
-          if [ "${#failed[@]}" -gt 0 ]; then echo "Failed: ${failed[*]}"; exit 1; fi
-      - name: Capture the divider and inline rename with local fixture tabs
-        if: ${{ !cancelled() && hashFiles('build/Cra.app/Contents/Info.plist') != '' }}
-        env:
-          CRA_TEST_SCREEN: Cra Test Display
-          CRA_SCENARIO_VM: '1'
-          CRA_TEST_REDUCE: 'off'
-          CRA_BUDGETS: report
-        run: |
+          sw_vers
+          uname -m
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          test "$(uname -m)" = arm64
+          test -z "${CRA_TIDY_FAKE_MODEL:-}"
+          git apply .github/workflows/set-aside-preview.patch
+          echo "$EXPECTED  build/Sequoia.tar" | shasum -a 256 -c -
+          tar -xf build/Sequoia.tar -C build
+          codesign --verify --deep --strict --verbose=1 build/Cra.app
           mkdir -p build/collect-shots
-          python3 - <<'PY'
-          from pathlib import Path
-          folder = Path('build/collect-shots').resolve()
-          src = Path('Tests/Scenarios/collect-today.scenario').read_text()
-          for marker, phase in [('expect-log today clear both: sidebar=shown','1-before'), ('expect-log today clear empty: sidebar=no line','2-naming'), ('expect-log folder rename: new name, 2 characters','3-saved')]:
-              shot = f'wait 0.5\ncra://debug?windowPicture={folder}/{phase}.png\nwait 0.4'
-              src = src.replace(marker, marker+'\n'+shot)
-          Path('Tests/Scenarios/collect-today-capture.scenario').write_text(src)
-          PY
-          scripts/scenario.sh collect-today-capture
-      - name: Keep fixture screenshots and test logs
+          sw_vers > build/collect-shots/macOS.txt
+          uname -m >> build/collect-shots/macOS.txt
+          echo "$EXPECTED" >> build/collect-shots/macOS.txt
+          if scripts/virtual-display.sh; then echo 'CRA_TEST_SCREEN=Cra Test Display' >> "$GITHUB_ENV"; fi
+      - name: Run on Sequoia with no model overrides and verify both switch states
+        id: collect
+        run: python3 .github/workflows/set-aside-sequoia.py
+      - name: Check the English and Chinese settings windows on macOS 15
+        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
+        run: bash .github/workflows/set-aside-screens.sh
+      - name: Exercise Clear, pinned tabs and native switches
+        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
+        run: |
+          for s in today-clear-sidebar-hover pinned-in-today settings-native-switches; do
+            scripts/scenario.sh "$s"
+            test -s "build/scenarios/$s/cra.log"
+          done
+      - name: Store integration on macOS 15
+        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
+        run: |
+          set -eo pipefail
+          build/checks/store-tests | tee build/collect-shots/store.txt
+          for part in $(build/checks/store-tests --parts); do
+            build/checks/store-tests --part "$part" | tee -a build/collect-shots/store.txt
+          done
+      - name: Tidy service lifecycle on macOS 15
+        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
+        run: |
+          set -eo pipefail
+          build/checks/tidy-tabs-service-tests | tee build/collect-shots/tidy.txt
+      - name: Save native Sequoia evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: sidebar-and-logs-${{ matrix.os }}
+          name: macOS-15-evidence-${{ github.run_attempt }}
           path: |
-            build/collect-shots/*.png
+            build/collect-shots/
             build/scenarios/*/cra.log
             build/scenarios/*/stdout.log
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
-      - name: Store integration tests
-        if: ${{ !cancelled() }}
-        run: |
-          xcrun swiftc --version
-          scripts/test-store.sh
-      - name: Tidy Tabs lifecycle
-        if: ${{ !cancelled() }}
-        run: scripts/test-tidy-tabs.sh

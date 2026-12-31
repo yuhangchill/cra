@@ -2,7 +2,9 @@
 set -euo pipefail
 shots="$PWD/build/collect-shots"
 mkdir -p "$shots"
-if scripts/virtual-display.sh; then
+if [ -n "${CRA_TEST_SCREEN:-}" ]; then
+  echo "Using $CRA_TEST_SCREEN"
+elif scripts/virtual-display.sh; then
   export CRA_TEST_SCREEN="Cra Test Display"
 else
   echo "Using the runner's display"
@@ -15,7 +17,6 @@ for lang in zh-Hans en; do
     toggle=false
     if [ "$state" = on ]; then toggle=true; fi
     cat > "Tests/Scenarios/$name.scenario" <<EOF
-env CRA_TIDY_FAKE_MODEL=off
 env CRA_L10N_LANGUAGE=$lang
 arg -AppleLanguages
 arg ($lang)
